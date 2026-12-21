@@ -34,22 +34,36 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        node: [22, 26] # too old, so Relay gets its own; and new enough
     runs-on: ${{ matrix.os }}
     env:
       RELAY_SOURCE: file:///tmp/relay.tar.gz
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
       - run: git archive --prefix=relay/ -o /tmp/relay.tar.gz HEAD
       - name: A user session, so services can run
         if: runner.os == 'Linux'
         run: |
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: It leaves another Relay alone
+        run: |
+          mkdir -p /tmp/other/api && echo '{}' > /tmp/other/api/state
+          python3 -m http.server 4820 --directory /tmp/other >/dev/null 2>&1 & other=$!
+          sleep 2
+          sh < install.sh | grep "already have Relay"
+          kill $other
+          test ! -e ~/.relay
       - name: Install
         run: sh < install.sh
       - name: It runs, and an update keeps what it saved
         run: |
           curl -fsS http://localhost:4820/api/state >/dev/null
+          if [ ${{ matrix.node }} = 26 ]; then test ! -e ~/.relay/node-*; else ls -d ~/.relay/node-*; fi
+          ~/.relay/tools/node --version
           echo mine > ~/.relay/data/keep
           sh < install.sh
           curl -fsS http://localhost:4820/api/state >/dev/null

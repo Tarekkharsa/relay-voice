@@ -28,8 +28,9 @@ stop() {
 }
 
 start() {
+  "$home/tools/node" --version >/dev/null 2>&1 || { echo "The Node that Relay used is gone. Run: relay update" >&2; exit 1; }
   if ! running && answers; then
-    echo "Another Relay already runs at $address. Stop that one first." >&2
+    echo "Another Relay already answers at $address, maybe one on another computer. One is enough." >&2
     exit 1
   fi
   # Relay starts codex, t3 and tailscale, so the service needs the PATH of this terminal.
@@ -42,9 +43,9 @@ start() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>$label</string>
-<key>ProgramArguments</key><array><string>$(xml "$home/node/bin/node")</string><string>--env-file-if-exists=$(xml "$settings")</string><string>src/main.ts</string></array>
+<key>ProgramArguments</key><array><string>$(xml "$home/tools/node")</string><string>--env-file-if-exists=$(xml "$settings")</string><string>src/main.ts</string></array>
 <key>WorkingDirectory</key><string>$(xml "$home/app")</string>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$PATH:$home/node/bin")</string></dict>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$PATH:$home/tools")</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>StandardOutPath</key><string>$(xml "$log")</string>
@@ -65,8 +66,8 @@ PLIST
 Description=Relay, a call button for T3 Code
 [Service]
 WorkingDirectory=$(plain "$home/app")
-Environment="PATH=$(plain "$PATH:$home/node/bin")"
-ExecStart="$(plain "$home/node/bin/node")" "--env-file-if-exists=$(plain "$settings")" src/main.ts
+Environment="PATH=$(plain "$PATH:$home/tools")"
+ExecStart="$(plain "$home/tools/node")" "--env-file-if-exists=$(plain "$settings")" src/main.ts
 StandardOutput=append:$(plain "$log")
 StandardError=append:$(plain "$log")
 Restart=on-failure
@@ -82,7 +83,7 @@ UNIT
     exit 3
   fi
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    answers && return
+    if answers; then touch "$home/started"; return; fi
     sleep 1
   done
   tail -15 "$log" >&2
@@ -96,13 +97,14 @@ case ${1:-open} in
   address) echo "$address" ;;
   start) start ;;
   stop) stop ;;
-  run) cd "$home/app" && PATH="$PATH:$home/node/bin" exec "$home/node/bin/node" --env-file-if-exists="$settings" src/main.ts ;;
+  run) cd "$home/app" && PATH="$PATH:$home/tools" exec "$home/tools/node" --env-file-if-exists="$settings" src/main.ts ;;
   log) tail -n 50 "$log" ;;
   app) sh "$home/app/web/mac/install.sh" "$address" ;;
   update) curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh | sh ;;
   uninstall)
     # Hands back Relay's key for T3 Code before the file with the key goes.
-    curl -fs -o /dev/null --max-time 5 -X DELETE -H "x-relay: 1" "$address/api/t3" 2>/dev/null || true
+    # Only from this one: the address can also lead to a Relay on another computer.
+    running && curl -fs -o /dev/null --max-time 5 -X DELETE -H "x-relay: 1" "$address/api/t3" 2>/dev/null || true
     stop
     rm -f "$unit"
     if [ -L "$HOME/.local/bin/relay" ]; then rm -f "$HOME/.local/bin/relay"; fi

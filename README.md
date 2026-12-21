@@ -22,7 +22,8 @@ stay in T3 Code.
 curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh | sh
 ```
 
-Run this on the computer where T3 Code runs. Relay opens when it is ready. From then on it runs in the background and
+Run this once, on the computer where T3 Code does the work. Your other computers and your phone
+[connect to that one](#more-places-to-use-it). Relay opens when it is ready. From then on it runs in the background and
 starts when you log in, so there is no terminal to keep open. On a Mac with Apple's build tools you also get the
 [small app](#more-places-to-use-it).
 
@@ -34,8 +35,8 @@ Then, once:
 
 The speech models download in the background the first time. The widget shows how far they are.
 
-It works on Linux and on Macs with Apple silicon. On Windows, use WSL. You need nothing else: Relay brings its own copy of
-Node. With the speech models it takes about 2 GB, all in `~/.relay`.
+It works on Linux and on Macs with Apple silicon. On Windows, use WSL. You need nothing else: Relay uses your
+Node when it is 24 or newer, and gets its own when it is not. With the speech models it takes about 2 GB, all in `~/.relay`.
 
 | Command | What it does |
 |---|---|
