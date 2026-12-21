@@ -1,6 +1,7 @@
 // The first start, as a new user sees it: press Connect, bring the code to T3 Code, approve. In a real browser, because
 // each has its own rules for copying and for new tabs. The `t3` command is only where T3 Code's own app keeps it.
-// Usage: PLAYWRIGHT=<path to playwright's index.mjs> node test/start.mjs webkit|chromium
+// Usage: PLAYWRIGHT=<path to playwright's index.mjs> node test/start.mjs webkit|chrome|panel
+// `panel` is the browser inside T3 Code, a plain Chromium. There, T3 Code's page takes the place of Relay's.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { cpSync, mkdirSync, mkdtempSync } from "node:fs"
@@ -55,10 +56,11 @@ const withRelay = async (hasApp, use) => {
 }
 
 const name = process.argv[2] ?? "webkit"
-const browser = await (await import(process.env.PLAYWRIGHT ?? "playwright"))[name].launch({ executablePath: process.env.BROWSER })
+const { chromium, webkit } = await import(process.env.PLAYWRIGHT ?? "playwright")
+const browser = await (name === "webkit" ? webkit.launch() : chromium.launch({ channel: name === "chrome" ? "chrome" : undefined }))
 try {
   const visit = async () => {
-    const context = await browser.newContext(name === "chromium" ? { permissions: ["clipboard-read", "clipboard-write"] } : {})
+    const context = await browser.newContext(name !== "webkit" ? { permissions: ["clipboard-read", "clipboard-write"] } : {})
     context.setDefaultTimeout(10_000)
     const page = await context.newPage()
     page.on("pageerror", (error) => { throw error })
@@ -69,13 +71,13 @@ try {
   await withRelay(true, async () => {
     const { context, page } = await visit()
     assert.equal(await page.innerText("#setup b"), "CODE")
-    const [consent] = await Promise.all([context.waitForEvent("page"), page.click("text=Copy code and open T3 Code")])
+    const [consent] = await Promise.all([name === "panel" ? page : context.waitForEvent("page"), page.click("text=Copy code and open T3 Code")])
     await consent.click("input")
     await consent.keyboard.press("ControlOrMeta+V")
     const pasted = await consent.inputValue("input")
     console.log(`${name}: pasted "${pasted}"`)
     assert.equal(pasted, "CODE")
-    assert.ok(await page.isVisible("#setup b"), "the code must stay on the screen")
+    if (consent !== page) assert.ok(await page.isVisible("#setup b"), "the code must stay on the screen")
     await consent.click("text=Approve")
     await consent.waitForURL(`${relay}/**`)
     await page.waitForSelector("#setup", { state: "hidden" })

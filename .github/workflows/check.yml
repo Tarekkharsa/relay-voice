@@ -25,12 +25,12 @@ jobs:
       - run: pnpm test
       - name: Hex starts
         run: node test/hex.mjs
-  # What a new user does first, in Safari's engine and in Chrome's.
+  # What a new user does first, in Safari's engine, in Chrome, and in the browser inside T3 Code.
   first-start:
     strategy:
       fail-fast: false
       matrix:
-        browser: [webkit, chromium]
+        browser: [webkit, chrome, panel]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,9 +42,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: ./setup.sh
-      - run: |
-          npm install --silent --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
+      - run: npm install --silent --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
+      - if: matrix.browser != 'chrome' # GitHub's computers have Chrome
+        run: |
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser == 'panel' && 'chromium' || matrix.browser }}
       - run: PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" node test/start.mjs ${{ matrix.browser }}
   install:
     strategy:
