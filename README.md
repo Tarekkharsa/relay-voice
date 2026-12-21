@@ -164,7 +164,7 @@ and the computer with Relay must be awake.
 
 **The Mac app:** on a Mac with Apple's free build tools (`xcode-select --install`), the installer also builds a small app from
 one Swift file, `web/mac/Relay.swift`. Its pill floats above every app and has an icon in the menu bar. Control-Option-R calls
-or hangs up from anywhere. It uses the Safari engine of macOS, so it is smaller than 1 MB. `relay app` builds it again.
+or hangs up from anywhere. With **Free**, press it once to talk and once more to send. It uses the Safari engine of macOS, so it is smaller than 1 MB. `relay app` builds it again.
 
 **A Call button inside T3 Code:** under Settings → Tools, add an MCP server named `relay` with the address
 `http://127.0.0.1:4820/mcp`. Then say "call Atlas about this" in any new thread. The bot already knows what the thread is

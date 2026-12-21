@@ -115,9 +115,9 @@ try {
       await tab.waitForSelector("b:text-is('FULL'):visible")
       return tab
     }
-    await pill.click("#gear")
-    const tab = await goOn(() => pill.click("text=Connect T3 Code"))
+    const tab = await goOn(() => pill.click("#setup >> text=Connect"))
     await approve(tab, "auto")
+    await pill.click("#gear")
     await pill.waitForSelector("text=Disconnect T3 Code")
     await tab.close()
     const again = await goOn(() => pill.selectOption("label:has-text('Access') select", "full-access"))
@@ -138,6 +138,25 @@ try {
       }
     }
     assert.equal(context.pages().length, 2)
+    // The same for a key: the browser shows the field at once. Later pages do not.
+    await pill.click("text=API key")
+    const [keyTab] = await Promise.all([context.waitForEvent("page"), pill.click("text=Add my key")])
+    await keyTab.waitForSelector("input[type=password]")
+    await keyTab.reload()
+    await keyTab.waitForSelector("text=Need another one?")
+    assert.ok(!(await keyTab.isVisible("input[type=password]")))
+    // Relay breaks for a moment and comes back as a newer version. The pill goes on by itself, with the new page.
+    await pill.evaluate(() => { window.old = true })
+    let answers = 0
+    await pill.route("**/api/state", async (route) => {
+      if (++answers <= 2) return route.fulfill({ status: 502, contentType: "text/html", body: "<h1>Bad gateway</h1>" })
+      const response = await route.fetch()
+      return route.fulfill({ response, json: { ...(await response.json()), version: "99.0.0" } })
+    })
+    await pill.waitForSelector("text=Relay is not running")
+    await pill.waitForFunction(() => window.old === undefined && document.querySelector("#who .face"))
+    assert.ok(!(await pill.isVisible("#notice")))
+    await pill.unrouteAll({ behavior: "ignoreErrors" }) // Relay stops now, maybe in the middle of an answer.
   })
   level = "auto"
   await withRelay(false, async () => {

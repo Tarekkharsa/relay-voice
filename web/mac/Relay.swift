@@ -27,6 +27,8 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
   private var hotKey: EventHotKeyRef?
   private var inCall = false
   private var grip: (mouse: NSPoint, corner: NSPoint)?
+  /** Where the top of the pill belongs. Near the bottom of the screen an open panel pushes it up for a while. */
+  private var top: CGFloat = 0
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     makePill()
@@ -64,12 +66,15 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     pill.hidesOnDeactivate = false
     pill.isReleasedWhenClosed = false
     pill.setFrameOrigin(savedCorner())
+    top = pill.frame.maxY
+    NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
     // The page says when a drag starts. From there the window follows the mouse until the button is released.
     _ = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
       guard let self, let grip = self.grip else { return event }
       if event.type == .leftMouseUp {
         self.grip = nil
+        self.top = self.pill.frame.maxY
         self.saveCorner()
         return event
       }
@@ -99,10 +104,18 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     return NSPoint(x: room.maxX - size.width - 24, y: room.maxY - size.height - 24)
   }
 
+  /** A screen came or went. The pill must never stay where nobody can see it. */
+  @objc private func screensChanged() {
+    let corner = savedCorner()
+    top = corner.y + size.height
+    pill.setFrameOrigin(NSPoint(x: corner.x, y: top - pill.frame.height))
+    grow(to: Double(pill.frame.height))
+  }
+
   private func grow(to height: Double) {
     let old = pill.frame
     let tall = min(max(CGFloat(height), size.height), 600)
-    var frame = NSRect(x: old.minX, y: old.maxY - tall, width: size.width, height: tall)
+    var frame = NSRect(x: old.minX, y: top - tall, width: size.width, height: tall)
     if let room = pill.screen?.visibleFrame, frame.minY < room.minY { frame.origin.y = room.minY }
     pill.setFrame(frame, display: true)
     pill.invalidateShadow()
@@ -115,7 +128,7 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     icon.button?.image = NSImage(systemSymbolName: "phone.bubble", accessibilityDescription: "Relay") ?? NSImage(systemSymbolName: "phone", accessibilityDescription: "Relay")
     let menu = NSMenu()
     menu.delegate = self
-    let call = NSMenuItem(title: "Call or hang up", action: #selector(callOrHangUp), keyEquivalent: "r")
+    let call = NSMenuItem(title: "Talk or hang up", action: #selector(callOrHangUp), keyEquivalent: "r")
     call.keyEquivalentModifierMask = [.control, .option]
     loginItem = NSMenuItem(title: "Open at login", action: #selector(switchLogin), keyEquivalent: "")
     let items = [
@@ -230,7 +243,7 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     grow(to: Double(size.height))
     webView.loadHTMLString("""
       <meta name="color-scheme" content="light dark"><style>html{background:transparent}body{margin:0;height:62px;box-sizing:border-box;display:grid;place-items:center;
-      font:14px -apple-system;border-radius:31px;background:light-dark(#fff,#1c1b20);color:light-dark(#1f1b2d,#f3f1f7)}</style><body>Cannot reach Relay. Is Tailscale on?
+      font:14px -apple-system;border-radius:31px;background:light-dark(#fff,#1c1b20);color:light-dark(#1f1b2d,#f3f1f7)}</style><body>\(address.host == "localhost" ? "Waiting for Relay…" : "Cannot reach Relay. Is Tailscale on?")
       """, baseURL: nil)
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.page.load(URLRequest(url: address)) }
   }

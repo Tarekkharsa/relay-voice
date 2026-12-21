@@ -13,8 +13,7 @@ const el = (tag, props = {}, ...children) => {
 /** Show a thread in T3 Code. The Mac app opens it. A web page may not, so there it is one click. */
 const openThread = (address) => {
   if (app) return app.postMessage({ open: address })
-  say(" ", true)
-  $("notice").replaceChildren(el("a", { href: address, textContent: "Open the thread in T3 Code" }))
+  say("It is ready. ", true, el("a", { href: address, textContent: "Open the thread in T3 Code" }))
 }
 
 const api = async (method, path, body) => {
@@ -36,7 +35,15 @@ let phone = null
 /** The hold-to-talk exchange going on, or null: { contactId, you, bot, abort } */
 let live = null
 
-const say = (text, good = false) => { $("notice").textContent = text; $("notice").hidden = text === ""; $("notice").classList.toggle("good", good) }
+/** What the notice says now. */
+let told = ""
+const say = (text, good = false, ...more) => {
+  told = text
+  $("notice").replaceChildren(el("span", {}, text, ...more), el("button", { type: "button", textContent: "×", onclick: () => { say(""); if (state) render() }, attrs: { "aria-label": "Close this message" } }))
+  $("notice").hidden = text === ""
+  $("notice").classList.toggle("good", good)
+  if (small) fit()
+}
 const attempt = async (work) => { try { await work() } catch (error) { say(error.message) } await refresh() }
 
 // ------------------------------------------------------------------------------------------- faces
@@ -78,7 +85,6 @@ const isNew = (id) => id !== current && state.latest[id]?.kind === "work" && sta
 const short = (text) => text.split(/\n\s*\n/)[0].replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#]+/g, "").replace(/([.!?])(?=[A-Z])/g, "$1 ").trim()
 const clock = (since) => { const s = Math.floor((Date.now() - since) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` }
 
-/** What is open under the widget: "bots", "said", "settings" or nothing. */
 /** What the page in T3 Code's panel asked this small window to do, when this is that window: see `popOut`. */
 const asks = (() => { try { return window.opener?.relayAsks } catch { return undefined } })()
 /** Relay's own Mac app. Its window is this page, and it moves, sizes and hides the window for us. See `mac/Relay.swift`. */
@@ -91,6 +97,7 @@ const small = asks !== undefined || app !== undefined
 const inT3 = !small && navigator.userAgentData !== undefined && !navigator.userAgentData.brands.some(({ brand }) => /Google Chrome|Microsoft Edge|Brave|Opera|Vivaldi/.test(brand))
 document.documentElement.classList.toggle("tile", inT3)
 if (small) document.documentElement.className = "floating small"
+/** What is open under the widget: "bots", "said", "settings" or nothing. */
 let panel = inT3 || small ? null : "bots"
 const show = (wanted) => {
   looking = null
@@ -109,8 +116,8 @@ const render = () => {
   draw("who", [at], () => [face(at)])
   $("app").style.setProperty("--bot", colours[at % 6])
   $("name").textContent = who.name
-  $("status").textContent = $("notice").textContent && floating ? $("notice").textContent
-    : live ? "Thinking…" : phone ? "Calling…" : state.busy[who.id] ? `${state.busy[who.id]}…` : fresh ? "Has a new result" : holding ? "Listening…" : calls ? who.role : state.ears.state !== "ready" ? state.ears.text : state.voice.state === "starting" ? state.voice.text : "Hold to talk"
+  $("status").textContent = told && floating && !small ? told // That window has no room for the notice itself.
+    : holding ? "Listening…" : live ? "Thinking…" : phone ? "Calling…" : state.busy[who.id] ? `${state.busy[who.id]}…` : fresh ? "Has a new result" : calls ? who.role : state.ears.state !== "ready" ? state.ears.text : state.voice.state === "starting" ? state.voice.text : "Hold to talk"
   $("status").title = $("status").textContent
   $("app").classList.toggle("oncall", phone !== null && phone.since > 0)
   $("app").classList.toggle("busy", state.busy[who.id] !== undefined)
@@ -129,7 +136,7 @@ const render = () => {
     ? [pass.code ? el("span", {}, "Your sign-in code is ", el("b", { textContent: pass.code }), ". Paste it in T3 Code, choose Auto or Full access, then press Approve.")
       : el("span", { textContent: "T3 Code asks for a sign-in code. In T3 Code on this computer, choose Settings → Sharing & access → Create link, and copy the code." }), openT3(pass)]
     : [el("span", { textContent: "Your bots work in T3 Code" }), el("button", { type: "button", className: "main", textContent: "Connect", onclick: () => connect() })])
-  $("setup").hidden = works || phone !== null || floating !== null
+  $("setup").hidden = works || phone !== null || (floating !== null && !small)
   $("panel").hidden = panel === null
   for (const [button, name] of [["who", "bots"], ["chat", "said"], ["gear", "settings"]]) $(button).setAttribute("aria-expanded", String(panel === name))
   document.documentElement.classList.toggle("away", out)
@@ -160,13 +167,13 @@ const panels = {
   },
   settings: {
     // Only what is shown, so a bot at work never empties a half-typed key.
-    data: (who, works) => [who.id, who.name, who.voice, who.speed, works, state.calls, state.key, ticket, pass, state.t3.access, tab(), floating && $("notice").textContent],
+    data: (who, works) => [who.id, who.name, who.voice, who.speed, works, state.calls, state.key, ticket, pass, state.t3.access, tab(), floating && !small && told],
     build: (who, works) => settings(who, works, tab())
   }
 }
 /** The newest written answer, whole, when there is more of it than the user heard. */
 const resultOf = (who) => {
-  const text = state.results[who.id]?.text ?? "", shown = el("div", { className: "result", textContent: text.replace(/\*\*|`/g, "") })
+  const text = state.results[who.id]?.text ?? "", shown = el("div", { className: "result", textContent: text.replace(/\*\*|`/g, "").replace(/^#+ /gm, "").replace(/^(\s*)[-*] /gm, "$1• ") })
   if (text === "" || (short(text) === text.trim() && talkOf(who).some(([, said]) => said === text))) return []
   const copy = el("button", { type: "button", className: "quiet", textContent: "Copy", onclick: async () => {
     copy.textContent = await navigator.clipboard.writeText(text).then(() => "Copied", () => "Select the text to copy it")
@@ -205,9 +212,14 @@ const connect = (access) => attempt(async () => {
   const { browser, url, code } = await api("POST", "/api/t3", { ...(access ? { access } : {}), ...(app ? { inBrowser: true } : {}) })
   pass = url ? { url, code } : null
   if (!browser) return
-  app.postMessage({ browser: true }) // T3 Code's page belongs in the real browser. Relay's page there goes on by itself.
-  say("Go on in your browser.", true)
+  await goOnInBrowser({ to: "t3", ...(access ? { access } : {}) })
 })
+/** Signing in and pasting a key belong in the real browser. Relay's page there takes the step by itself. */
+const goOnInBrowser = async (step) => {
+  await api("POST", "/api/go-on", step)
+  app.postMessage({ browser: true })
+  say("Go on in your browser.", true)
+}
 const levels = { "approval-required": "Ask first", "auto-accept-edits": "Edit files", auto: "Auto", "full-access": "Full access" }
 const access = () => {
   const now = pass ? "full-access" : state.t3.access
@@ -238,7 +250,7 @@ const turnOn = (way, choice = {}) => attempt(async () => {
   const { account, url, code } = await api("POST", "/api/live", { way, ...choice })
   ticket = account ? { account } : null
   if (!url) return
-  if (app) return app.postMessage({ browser: true }) // Signing in belongs in the real browser.
+  if (app) return goOnInBrowser({ to: way })
   ticket = { url, code, copied: await navigator.clipboard.writeText(code).then(() => true, () => false) }
 })
 const ways = {
@@ -268,7 +280,7 @@ const ways = {
     build: (on) => {
       if (on) return [note(`Live calls on ${state.calls.text}, about $0.05 a minute. `, link("Remove key", () => confirm("Remove the key from Relay? It keeps working at OpenAI.") && attempt(async () => { looking = null; await api("DELETE", "/api/live/key") })))]
       // The Mac app's small window cannot paste.
-      if (app) return [note("Live calls, about $0.05 a minute, billed by OpenAI. Add your key once in the browser, in these same settings."), el("button", { type: "button", className: "main", textContent: "Open in the browser", onclick: () => app.postMessage({ browser: true }) })]
+      if (app) return [note("Live calls, about $0.05 a minute, billed by OpenAI. Add your key once, in the browser."), el("button", { type: "button", className: "main", textContent: "Add my key", onclick: () => attempt(() => goOnInBrowser({ to: "openai" })) })]
       const key = el("input", { type: "password", placeholder: "sk-…", required: true, autocomplete: "off", spellcheck: false, attrs: { "aria-label": "OpenAI API key" } })
       return [
         el("form", { className: "row", onsubmit: (e) => { e.preventDefault(); turnOn("openai", { key: key.value }) } }, key, el("button", { className: "main", textContent: "Save" })),
@@ -292,7 +304,7 @@ const settings = (who, works, now) => {
     el("div", { className: "tabs", attrs: { role: "group", "aria-label": "How you talk" } }, ...Object.entries(ways).map(([id, { label }]) =>
       el("button", { type: "button", textContent: label, onclick: () => pick(id), attrs: { "aria-pressed": String(id === now) } }))),
     ...(now === way && way !== "local" && ready === "failed" ? [note(`${state.calls.text}.`)] : []),
-    floating && $("notice").textContent ? el("small", { className: $("notice").classList.contains("good") ? "good" : "bad", textContent: $("notice").textContent }) : null, // The pill is too narrow for it.
+    floating && !small && told ? el("small", { className: $("notice").classList.contains("good") ? "good" : "bad", textContent: told }) : null,
     ...ways[now].build(on),
     el("hr"),
     live && way === "chatgpt" ? null : el("label", { className: "row" }, el("span", { textContent: "Voice" }), voice),
@@ -301,7 +313,8 @@ const settings = (who, works, now) => {
     ...(works ? access() : []),
     el("div", { className: "row ends" },
       works ? link("Disconnect T3 Code", () => confirm("Disconnect T3 Code? Your bots keep their threads but can only talk.") && attempt(() => api("DELETE", "/api/t3"))) : app ? link("Connect T3 Code", () => connect()) : null,
-      ["atlas", "kit"].includes(who.id) ? null : link(`Remove ${who.name}`, () => confirm(`Remove ${who.name}? The thread moves to Settled in T3 Code.`) && attempt(() => api("DELETE", `/api/contacts/${who.id}`))))
+      ["atlas", "kit"].includes(who.id) ? null : link(`Remove ${who.name}`, () => confirm(`Remove ${who.name}? The thread moves to Settled in T3 Code.`) && attempt(() => api("DELETE", `/api/contacts/${who.id}`))),
+      el("small", { textContent: `Relay ${state.version}` }))
   ]
 }
 
@@ -313,26 +326,30 @@ const drawWave = (loud, bot) => {
   sound.forEach(([size, bot], i) => { bars[i].style.height = `calc(var(--bar) * ${Math.max(2, Math.min(1, size) * 26)})`; bars[i].style.opacity = bot ? 1 : 0.4 })
 }
 
+/** The version this page belongs to, and how many times in a row Relay did not answer. */
+let version, missed = 0
+/** Never in the middle of something. The floating window of a web page would close. */
+const mayReload = () => !phone && !live && !holding && !pass && !ticket && (small || !floating) && !document.querySelector("input[type=password]")?.value
 const refresh = async () => {
   try {
     const before = state?.t3
     state = await api("GET", "/api/state")
+    if (missed) say("")
+    missed = 0
+    version ??= state.version
+    if (version !== state.version && mayReload()) return location.reload()
     // The user approved it on T3 Code's page, which was another tab or another browser.
     if (before && (before.state !== state.t3.state || before.access !== state.t3.access)) {
       pass = null
       if ($("notice").classList.contains("good")) say("")
     }
     if (inT3) await findPill()
-    if ($("notice").dataset.offline) {
-      delete $("notice").dataset.offline
-      if (!phone && !floating) return location.reload() // Relay restarted, so this page may be old.
-      say("")
-    }
     render()
   } catch (error) {
-    if (!(error instanceof TypeError)) throw error
-    $("notice").dataset.offline = "1"
-    say("Relay is not running. In a terminal, run: relay start. This window then reconnects by itself.")
+    missed++
+    // An update takes a few seconds, so one missed answer says nothing.
+    if (missed > 1 || !state) say("Relay is not running. If it does not come back by itself, run this in a terminal: relay start")
+    if (!(error instanceof TypeError)) console.error(error)
   }
 }
 
@@ -389,6 +406,7 @@ const obey = ({ id, from, dial: wanted }) => {
   if (state.contacts.some((c) => c.id === id)) current = id
   render()
   if (wanted) dial(from)
+  if (asks) asks.dial = false // so it does not call again when this window loads again
 }
 if (small) {
   navigator.locks.request("relay.pill", () => new Promise(() => {}))
@@ -420,7 +438,9 @@ const float = async () => {
 /** Room for the panel. Browsers allow this only right after a click. */
 const fit = () => {
   if (!floating) return
-  const height = panel === null ? size.height : Math.min(420, size.height + $("panel").scrollHeight + 12)
+  const under = small ? [$("notice"), $("setup")].filter((part) => !part.hidden).map((part) => part.offsetHeight + 8) : []
+  if (panel !== null) under.push($("panel").scrollHeight + 12)
+  const height = Math.min(small ? 580 : 420, under.reduce((sum, part) => sum + part, size.height))
   if (small && innerHeight === height) return
   if (app) return app.postMessage({ height })
   try { floating.resizeTo(size.width + floating.outerWidth - floating.innerWidth, height + floating.outerHeight - floating.innerHeight) } catch {}
@@ -572,6 +592,8 @@ const mute = () => {
 $("call").onclick = async () => {
   if (!state) return
   if (phone) return hangUp()
+  // The free way has no calls, but the Mac app's shortcut presses this button too: once to talk, once more to send.
+  if (state.calls.state !== "ready") return holding ? release() : listen()
   if (await popOut()) return
   await float()
   dial()
@@ -672,7 +694,7 @@ hold.onclick = () => mute()
 hold.oncontextmenu = (e) => e.preventDefault()
 const busyKey = (target) => target.closest?.("input,select,dialog") || (target.closest?.("button,a,summary") && target !== hold)
 const keyDown = (e) => {
-  if (e.code === "Escape") hush()
+  if (e.code === "Escape") { if (playing.length || live) hush(); else if (small && panel) show(panel) }
   if (e.code !== "Space" || !state || busyKey(e.target)) return
   e.preventDefault()
   if (e.repeat) return
@@ -688,7 +710,7 @@ addEventListener("blur", () => holding && release())
 await refresh()
 const asked = new URLSearchParams(location.search)
 if (asked.size) history.replaceState(null, "", "/") // so a reload does not call again
-if (asked.has("t3")) say(`T3 Code is connected. What your bots may do: ${levels[state?.t3.access] ?? "Auto"}.`, true)
+if (asked.has("t3") && state) say(`T3 Code is connected. What your bots may do: ${levels[state.t3.access] ?? "Auto"}.`, true)
 if (asked.has("problem")) say(asked.get("problem"))
 if (state && asked.has("call") && state.contacts.some((c) => c.id === asked.get("call"))) {
   current = asked.get("call")
@@ -700,9 +722,14 @@ if (state && asked.has("call") && state.contacts.some((c) => c.id === asked.get(
   if (!(await popOut(from, wanted)) && wanted) dial(from)
 } else if (state && inT3 && localStorage.getItem("relay.pill")) popOut(undefined, false)
 if (state && asks) obey(asks)
-if (state?.t3.goOn && !app && !inT3) {
-  if (state.t3.state === "ready") panel = "settings"
-  await connect(state.t3.goOn.access)
+if (state?.goOn && !app && !inT3) {
+  const { to, access } = state.goOn
+  await api("DELETE", "/api/go-on")
+  if (to !== "t3" || state.t3.state === "ready") panel = "settings"
+  if (to !== "t3") looking = to
+  if (to === "t3") await connect(access)
+  else if (to === "chatgpt") await turnOn(to)
+  else render()
 }
 const keepUp = async () => { await refresh(); setTimeout(keepUp, state && Object.keys(state.busy).length ? 1200 : 3000) }
 setTimeout(keepUp, 3000)

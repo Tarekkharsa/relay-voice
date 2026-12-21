@@ -1,5 +1,5 @@
 /** Settings with working defaults. Override any of them with an environment variable. */
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, join } from "node:path"
 
@@ -12,6 +12,7 @@ const savedFile = env.RELAY_FILE ?? join(root, "data", "relay.json")
 
 export const config = {
   root,
+  version: String(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version),
   port: Number(env.RELAY_PORT ?? 4820),
   savedFile,
   /** Relay's own sign-in to T3 Code. Only you can read this file. */

@@ -7,6 +7,9 @@ import { Status } from "./Status.ts"
 export class Refused extends Schema.TaggedError<Refused>()("Refused", { message: Schema.String }) {}
 const refused = Refused.pipe(HttpApiSchema.status(409))
 
+/** A step that needs a real browser: a sign-in at T3 Code (for this access) or ChatGPT, or pasting an OpenAI key. */
+export const GoOn = Schema.Struct({ to: Schema.Literals(["t3", "chatgpt", "openai"]), access: Schema.optionalKey(Access) })
+
 export const Snapshot = Schema.Struct({
   contacts: Schema.Array(Contact),
   /** The newest message of each bot, by contact id. The whole story is in the bot's T3 Code thread. */
@@ -22,12 +25,11 @@ export const Snapshot = Schema.Struct({
   key: Schema.optionalKey(Schema.String),
   ears: Status,
   voice: Status,
-  t3: Schema.Struct({
-    ...Status.fields,
-    access: Access,
-    /** The Mac app opened the browser to go on there with a sign-in. The page that loads next does it. */
-    goOn: Schema.optionalKey(Schema.Struct({ access: Schema.optionalKey(Access) }))
-  })
+  t3: Schema.Struct({ ...Status.fields, access: Access }),
+  /** An open page loads itself again when this changes, so nobody keeps using an old one. */
+  version: Schema.String,
+  /** The Mac app opened the browser for this. The page that loads next does it. */
+  goOn: Schema.optionalKey(GoOn)
 })
 
 const id = { id: Schema.String }
@@ -55,6 +57,8 @@ export class Api extends HttpApi.make("relay").add(
       error: refused
     }),
     HttpApiEndpoint.delete("disconnect", "/api/t3"),
+    HttpApiEndpoint.post("later", "/api/go-on", { payload: GoOn }),
+    HttpApiEndpoint.delete("wentOn", "/api/go-on"),
     /**
      * Live voice. For ChatGPT, the first answer is the account that Codex uses. Send it back to agree. When Codex has
      * no sign-in yet, the answer is OpenAI's page and the code to type there.
