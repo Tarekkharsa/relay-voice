@@ -15,7 +15,7 @@ import * as Voice from "./Voice.ts"
 
 /** Swap a vendor by replacing one line here. Nothing else in Relay changes. */
 const Engines = Layer.mergeAll(
-  Calls.layer, // Live calls: ChatGPT voice, off until the user turns it on
+  Calls.layer, // Live calls: a ChatGPT plan or an OpenAI key, off until the user picks one
   Ears.layer, //  Hold to talk, the default: Hex
   Voice.layer, // Kokoro
   Team.layer //   T3 Code: a thread for each bot, where it works

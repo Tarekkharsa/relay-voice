@@ -36,7 +36,7 @@ const noCalls: FakeCalls = () => Effect.die("no call expected")
 /** The real core and store, with scripted ears, voice, calls and desks. */
 const run = <A, E>(body: (relay: (typeof Relay)["Service"]) => Effect.Effect<A, E, Scope.Scope | import("../src/Relay.ts").Relay>, open = noCalls, team = noDesks) => {
   const engines = Layer.mergeAll(
-    Layer.succeed(Calls, Calls.of({ status: ready, turnOn: Effect.die("no"), turnOff: Effect.void, open })),
+    Layer.succeed(Calls, Calls.of({ status: ready, key: Effect.succeed(undefined), turnOn: () => Effect.die("no"), turnOff: Effect.void, forgetKey: Effect.void, open })),
     Layer.succeed(Ears, Ears.of({ status: ready, hear: () => Effect.succeed("spoken words") })),
     Layer.succeed(Voice, Voice.of({ status: ready, say: () => Effect.succeed(new Uint8Array([1])) })),
     Layer.succeed(Team, Team.of(team))
@@ -85,8 +85,8 @@ const phone = Effect.gen(function*() {
     Effect.gen(function*() {
       calls.push({ prompt, history })
       yield* Effect.addFinalizer(() => Effect.sync(() => { hungUp++ }))
-      const tell = (text: string) => text.includes("on the line now") ? Effect.void : Effect.asVoid(Queue.offer(told, text))
-      return { answer: `answer to ${offer}`, next: Queue.take(news), tell }
+      const tell = (text: string, id = "") => Effect.asVoid(Queue.offer(told, `${id}${text}`))
+      return { answer: `answer to ${offer}`, next: Queue.take(news), say: tell, note: tell }
     })
   return { news, told, calls, open, hungUp: () => hungUp }
 })
@@ -167,10 +167,10 @@ test("on a call the desk works while the user talks, and late answers still arri
       Effect.gen(function*() {
         const { events, fiber } = yield* callUntilEnd(relay, "atlas")
         assert.match(line.calls.at(-1)!.prompt, /You also have a desk/)
-        yield* Queue.offerAll(line.news, [{ type: "asked", text: "Look it up" }, { type: "asked", text: "Only the newest" }])
+        yield* Queue.offerAll(line.news, [{ type: "asked", text: "Look it up", id: "first: " }, { type: "asked", text: "Only the newest" }])
         assert.match(yield* Queue.take(line.told), /has that too now/) // joined the work, did not wait for it
         yield* Deferred.succeed(slow, "Found it.\n\nhttps://x.test")
-        assert.match(yield* Queue.take(line.told), /Your desk answers: Found it\. Tell/)
+        assert.match(yield* Queue.take(line.told), /^first: The result: Found it\.$/)
         assert.equal((yield* relay.saved).messages.at(-1)!.text, "Found it.\n\nhttps://x.test")
         assert.deepEqual(events.filter((e) => e.type === "working").at(-1), { type: "working", on: false })
         yield* Queue.offer(line.news, { type: "line", from: "you", text: "Stop that." })

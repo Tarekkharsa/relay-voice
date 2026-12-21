@@ -1,7 +1,7 @@
 /** Everything another program can ask Relay to do. The OpenAPI file and the handlers both come from this. */
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { Contact, Message } from "./Domain.ts"
+import { Contact, LiveWay, Message } from "./Domain.ts"
 import { Status } from "./Status.ts"
 
 export class Refused extends Schema.TaggedError<Refused>()("Refused", { message: Schema.String }) {}
@@ -15,7 +15,9 @@ export const Snapshot = Schema.Struct({
   busy: Schema.Record(Schema.String, Schema.String),
   voices: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
   /** Live calls, hold to talk (ears and voice), and the place where the bots work. */
-  calls: Status,
+  calls: Schema.Struct({ ...Status.fields, way: Schema.optionalKey(LiveWay) }),
+  /** The end of the saved OpenAI key. The key itself never leaves Relay. */
+  key: Schema.optionalKey(Schema.String),
   ears: Status,
   voice: Status,
   t3: Status
@@ -39,8 +41,13 @@ export class Api extends HttpApi.make("relay").add(
     HttpApiEndpoint.post("connect", "/api/t3", { success: Schema.Struct({ url: Schema.String, code: Schema.optionalKey(Schema.String) }), error: refused }),
     HttpApiEndpoint.delete("disconnect", "/api/t3"),
     /** Live voice. When Codex has no sign-in yet, the answer is OpenAI's page and the code to type there. */
-    HttpApiEndpoint.post("liveOn", "/api/live", { success: Schema.Struct({ url: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String) }), error: refused }),
+    HttpApiEndpoint.post("liveOn", "/api/live", {
+      payload: Schema.Struct({ way: LiveWay, key: Schema.optionalKey(Schema.String) }),
+      success: Schema.Struct({ url: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String) }),
+      error: refused
+    }),
     HttpApiEndpoint.delete("liveOff", "/api/live", { error: refused }),
+    HttpApiEndpoint.delete("forgetKey", "/api/live/key", { error: refused }),
     /** Share Relay with the user's phone. `code` is a QR code as SVG. */
     HttpApiEndpoint.post("phone", "/api/phone", { success: Schema.Struct({ url: Schema.String, code: Schema.String }), error: refused })
   )

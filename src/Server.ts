@@ -34,6 +34,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
     snapshot: () =>
       Effect.gen(function*() {
         const { contacts, messages } = yield* relay.saved
+        const key = yield* calls.key
         return {
           contacts,
           latest: Object.fromEntries(messages.map((m) => [m.contactId, m])),
@@ -41,6 +42,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
           ears: yield* ears.status,
           voice: yield* voice.status,
           calls: yield* calls.status,
+          ...(key === undefined ? {} : { key }),
           busy: yield* relay.busy,
           t3: yield* t3.status
         }
@@ -65,8 +67,9 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
       return { url, ...(code === undefined ? {} : { code }) }
     }),
     disconnect: () => t3.signOut,
-    liveOn: () => calls.turnOn.pipe(Effect.mapError(refuse)),
+    liveOn: ({ payload }) => calls.turnOn(payload.way, payload.key).pipe(Effect.mapError(refuse)),
     liveOff: () => calls.turnOff.pipe(Effect.mapError(refuse)),
+    forgetKey: () => calls.forgetKey.pipe(Effect.mapError(refuse)),
     phone: () => away.share.pipe(Effect.map((url) => ({ url, code: renderSVG(url, { border: 2 }) })), Effect.mapError(refuse))
   })
 }))

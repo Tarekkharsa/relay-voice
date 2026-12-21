@@ -12,6 +12,10 @@ export const config = {
   savedFile,
   /** Relay's own sign-in to T3 Code. Only you can read this file. */
   t3KeyFile: savedFile.replace(/\.json$/, "") + ".t3-key",
+  /** The user's own OpenAI key for live voice, if they gave one. Only you can read this file. */
+  openAiKeyFile: savedFile.replace(/\.json$/, "") + ".openai-key",
+  openAiUrl: env.RELAY_OPENAI_URL ?? "https://api.openai.com/v1",
+  openAiModel: env.RELAY_OPENAI_MODEL ?? "gpt-live-1.2",
   emptyDir: join(root, "data", "empty"),
   modelsDir: join(root, "vendor", "models"),
   codex: { command: env.RELAY_CODEX ?? "codex", model: env.RELAY_CODEX_MODEL ?? "gpt-6-luna" },

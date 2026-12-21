@@ -20,9 +20,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send({ id, result: {} })
   }
   if (method === "thread/realtime/appendText") {
+    const asked = params.text.replace("[Relay] ", "")
     const said = (role, text) => send({ method: "thread/realtime/transcript/done", params: { role, text } })
-    if (params.text === "tool") send({ method: "item/started", params: { item: { type: "commandExecution" } } })
-    else if (params.text === "handover") send({ method: "thread/realtime/itemAdded", params: { item: { type: "handoff_request", input_transcript: "Fix it" } } })
+    if (asked === "tool") send({ method: "item/started", params: { item: { type: "commandExecution" } } })
+    else if (asked === "handover") send({ method: "thread/realtime/itemAdded", params: { item: { type: "handoff_request", input_transcript: "Fix it" } } })
     else { said("user", " Hi.Bye. "); said("assistant", `${params.role} ${params.text} ${process.env.OPENAI_API_KEY}`) }
   }
 })

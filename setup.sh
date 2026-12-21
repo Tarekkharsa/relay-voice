@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 mkdir -p vendor
 if [ ! -e vendor/hex ]; then
   curl -fL -o "vendor/$file.new" "https://github.com/anomalyco/hex/releases/download/v$version/$file"
-  if command -v sha256sum >/dev/null; then check="sha256sum -c"; else check="shasum -a 256 -c"; fi
+  if [ "$(uname -s)" = Darwin ]; then check="shasum -a 256 -c -"; else check="sha256sum -c -"; fi
   echo "$sum  vendor/$file.new" | $check
   case "$file" in
     *.zip)

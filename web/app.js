@@ -93,6 +93,7 @@ document.documentElement.classList.toggle("tile", inT3)
 if (small) document.documentElement.className = "floating small"
 let panel = inT3 || small ? null : "bots"
 const show = (wanted) => {
+  looking = null
   panel = panel === wanted ? null : wanted
   if ($("notice").classList.contains("good")) say("")
   render()
@@ -126,7 +127,7 @@ const render = () => {
   $("panel").hidden = panel === null
   for (const [button, name] of [["who", "bots"], ["chat", "said"], ["gear", "settings"]]) $(button).setAttribute("aria-expanded", String(panel === name))
   document.documentElement.classList.toggle("away", out)
-  if (panel) draw("panel", [panel, ...panels[panel].data(who, works, calls)], () => panels[panel].build(who, works, calls).filter(Boolean))
+  if (panel) draw("panel", [panel, ...panels[panel].data(who, works)], () => panels[panel].build(who, works).filter(Boolean))
   if (small) fit()
 }
 
@@ -138,7 +139,7 @@ const panels = {
         el("button", { type: "button", className: `bot${state.busy[c.id] ? " busy" : ""}`, onclick: () => choose(c.id), attrs: { "aria-current": String(c.id === current) } },
           face(i), el("span", {}, el("b", { textContent: c.name }), el("small", { textContent: state.busy[c.id] ? `${state.busy[c.id]}…` : isNew(c.id) ? "Has a new result" : c.role })), isNew(c.id) ? el("i") : null)),
       el("p", { textContent: "Need another one? Call Kit and say what for." }),
-      touch || floating || inT3 ? null : el("button", { type: "button", className: "quiet", textContent: "Use on phone", onclick: carry })
+      touch || floating || inT3 ? null : el("button", { type: "button", className: "plain", textContent: "Use on phone", onclick: carry })
     ]
   },
   said: {
@@ -151,53 +152,91 @@ const panels = {
     ]
   },
   settings: {
-    data: (who, works, calls) => [who, works, calls, state.calls.text, ticket, floating !== null],
-    build: (who, works, calls) => settings(who, works, calls)
+    // Only what is shown, so a bot at work never empties a half-typed key.
+    data: (who, works) => [who.id, who.name, who.voice, who.speed, works, state.calls, state.key, ticket, tab(), floating && $("notice").textContent],
+    build: (who, works) => settings(who, works, tab())
   }
 }
+const tab = () => looking ?? state.calls.way ?? "local"
 const talkOf = (who) => {
   const talk = phone ?? (live?.contactId === who.id ? live : null), last = state.latest[who.id]
   return talk ? [["you", talk.you], ["bot", talk.bot]] : last ? [[last.from, last.text]] : []
 }
 
-/** OpenAI's page and the code to type there, while the user signs in for live voice. */
+const link = (textContent, onclick) => el("button", { type: "button", className: "plain", textContent, onclick })
+const note = (...words) => el("small", {}, ...words)
+/** The way of talking the user is looking at. It counts only once it is turned on. */
+let looking = null
+/** OpenAI's page and the code to type there, while the user signs in for the ChatGPT way. */
 let ticket = null
-const liveOn = () => attempt(async () => {
-  const { url, code } = await api("POST", "/api/live")
+const pick = (way) => {
+  looking = way
+  ticket = null
+  say("")
+  const { calls, key } = state
+  if (way === "local" && calls.way) return attempt(() => api("DELETE", "/api/live"))
+  if (way === "openai" && calls.way !== way && key) return turnOn(way)
+  render()
+}
+const turnOn = (way, key) => attempt(async () => {
+  say("")
+  const { url, code } = await api("POST", "/api/live", { way, ...(key === undefined ? {} : { key }) })
   if (!url) return
   if (app) return app.postMessage({ browser: true }) // Signing in belongs in the real browser.
   ticket = { url, code, copied: await navigator.clipboard.writeText(code).then(() => true, () => false) }
 })
-const liveVoice = (calls, link) => {
-  if (calls) ticket = null
-  if (calls) return [
-    el("small", { textContent: `Live voice uses ${state.calls.text}. It speaks with the voice you chose in ChatGPT.` }),
-    link("Turn off live voice", () => attempt(() => api("DELETE", "/api/live")))]
-  if (ticket) return [
-    el("small", {}, ticket.copied ? "Code copied: " : "Type this code there: ", el("b", { textContent: ticket.code }), ". Sign in with the account you want Relay to use. If ChatGPT refuses the code, allow device codes in ChatGPT → Settings → Security."),
-    el("a", { className: "main", href: ticket.url, target: "_blank", rel: "noreferrer", textContent: "Open ChatGPT" })]
-  return [
-    link("Turn on live voice (experimental)", liveOn),
-    el("small", { textContent: "Talk without holding a button. It uses the ChatGPT plan your own Codex is signed in with. OpenAI has not said if other apps may do this, so it is your choice." })]
+const ways = {
+  local: { label: "Free", build: () => [note("Runs on this computer and costs nothing. Hold the microphone to talk.")] },
+  chatgpt: {
+    label: "ChatGPT",
+    build: (on) => {
+      if (on) return [note(`Live calls on ${state.calls.text}, through your Codex. Experimental.`)]
+      if (ticket) return [
+        note(ticket.copied ? "Code copied: " : "Type this code there: ", el("b", { textContent: ticket.code }), ". Sign in with the account that should pay. If the code is refused, allow device codes in ChatGPT → Settings → Security."),
+        el("a", { className: "main", href: ticket.url, target: "_blank", rel: "noreferrer", textContent: "Open ChatGPT" })]
+      return [
+        note("Live calls on the plan your Codex is signed in with. Experimental: OpenAI has not said if other apps may do this."),
+        el("button", { type: "button", className: "main", textContent: "Use my ChatGPT plan", onclick: () => turnOn("chatgpt") })]
+    }
+  },
+  openai: {
+    label: "API key",
+    build: (on) => {
+      if (on) return [note(`Live calls on ${state.calls.text}, about $0.05 a minute. `, link("Remove key", () => confirm("Remove the key from Relay? It keeps working at OpenAI.") && attempt(async () => { looking = null; await api("DELETE", "/api/live/key") })))]
+      // The Mac app's small window cannot paste.
+      if (app) return [note("Live calls, about $0.05 a minute, billed by OpenAI. Add your key once in the browser, in these same settings."), el("button", { type: "button", className: "main", textContent: "Open in the browser", onclick: () => app.postMessage({ browser: true }) })]
+      const key = el("input", { type: "password", placeholder: "sk-…", required: true, autocomplete: "off", spellcheck: false, attrs: { "aria-label": "OpenAI API key" } })
+      return [
+        el("form", { className: "row", onsubmit: (e) => { e.preventDefault(); turnOn("openai", key.value) } }, key, el("button", { className: "main", textContent: "Save" })),
+        note("Live calls, about $0.05 a minute, billed by OpenAI. The key stays on this computer. ", el("a", { href: "https://platform.openai.com/api-keys", target: "_blank", rel: "noreferrer", textContent: "Get a key" }))]
+    }
+  }
 }
-
-const settings = (who, works, calls) => {
+const settings = (who, works, now) => {
+  const { way = "local", state: ready } = state.calls, on = now === way && (way === "local" || ready === "ready"), live = way !== "local" && ready === "ready"
   const change = (value) => attempt(() => api("PATCH", `/api/contacts/${who.id}`, value))
-  const shown = el("span", { textContent: `Speed · ${who.speed.toFixed(2)}×` })
+  const times = (speed) => `${Number(speed).toFixed(2)}×`
+  const shown = el("output", { textContent: times(who.speed) })
   const speed = el("input", {
     type: "range", min: 0.7, max: 1.6, step: 0.05, value: who.speed,
-    oninput: () => { shown.textContent = `Speed · ${Number(speed.value).toFixed(2)}×` },
-    onchange: () => { change({ speed: Number(speed.value) }); if (!calls) preview(who.voice, speed.value) }
+    oninput: () => { shown.textContent = times(speed.value) },
+    onchange: () => { change({ speed: Number(speed.value) }); if (!live) preview(who.voice, speed.value) }
   })
-  const voice = el("select", { onchange: () => { change({ voice: voice.value }); preview(voice.value, who.speed) } }, ...state.voices.map((v) => el("option", { value: v.id, textContent: v.label })))
+  const voice = el("select", { onchange: () => { change({ voice: voice.value }); if (!live) preview(voice.value, who.speed) } }, ...state.voices.map((v) => el("option", { value: v.id, textContent: v.label })))
   voice.value = who.voice
-  const link = (textContent, onclick) => el("button", { type: "button", className: "plain", textContent, onclick })
   return [
-    el("label", {}, shown, speed),
-    calls ? null : el("label", {}, "Voice", voice),
-    ...liveVoice(calls, link),
-    ["atlas", "kit"].includes(who.id) ? null : link(`Remove ${who.name}`, () => confirm(`Remove ${who.name}? The thread moves to Settled in T3 Code.`) && attempt(() => api("DELETE", `/api/contacts/${who.id}`))),
-    works ? link("Disconnect T3 Code", () => confirm("Disconnect T3 Code? Your bots keep their threads but can only talk.") && attempt(() => api("DELETE", "/api/t3"))) : app ? link("Connect T3 Code", () => app.postMessage({ browser: true })) : null
+    el("div", { className: "tabs", attrs: { role: "group", "aria-label": "How you talk" } }, ...Object.entries(ways).map(([id, { label }]) =>
+      el("button", { type: "button", textContent: label, onclick: () => pick(id), attrs: { "aria-pressed": String(id === now) } }))),
+    ...(now === way && way !== "local" && ready === "failed" ? [note(`${state.calls.text}.`)] : []),
+    floating && $("notice").textContent ? el("small", { className: "bad", textContent: $("notice").textContent }) : null, // The pill is too narrow for it.
+    ...ways[now].build(on),
+    el("hr"),
+    live && way === "chatgpt" ? null : el("label", { className: "row" }, el("span", { textContent: "Voice" }), voice),
+    el("label", { className: "row" }, el("span", { textContent: "Speed" }), speed, shown),
+    el("hr"),
+    el("div", { className: "row ends" },
+      works ? link("Disconnect T3 Code", () => confirm("Disconnect T3 Code? Your bots keep their threads but can only talk.") && attempt(() => api("DELETE", "/api/t3"))) : app ? link("Connect T3 Code", () => app.postMessage({ browser: true })) : null,
+      ["atlas", "kit"].includes(who.id) ? null : link(`Remove ${who.name}`, () => confirm(`Remove ${who.name}? The thread moves to Settled in T3 Code.`) && attempt(() => api("DELETE", `/api/contacts/${who.id}`))))
   ]
 }
 
@@ -474,7 +513,7 @@ $("call").onclick = async () => {
   dial()
 }
 
-// ------------------------------------------------------------------------- hold to talk, without ChatGPT
+// ------------------------------------------------------------------------- hold to talk, the free way
 const recorder = URL.createObjectURL(new Blob([`registerProcessor("tap", class extends AudioWorkletProcessor {
   process([input]) { if (input[0]) this.port.postMessage(input[0].slice()); return true } })`], { type: "text/javascript" }))
 let mic = null, holding = false

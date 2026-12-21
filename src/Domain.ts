@@ -4,6 +4,10 @@ import { Schema } from "effect"
 export const BrainId = Schema.Literals(["claude", "chatgpt"])
 export type BrainId = typeof BrainId.Type
 
+/** `chatgpt` is the plan the user's own Codex is signed in with. `openai` is the user's own API key. */
+export const LiveWay = Schema.Literals(["chatgpt", "openai"])
+export type LiveWay = typeof LiveWay.Type
+
 /** A bot's own thread in T3 Code, where it works with real tools. */
 export const Desk = Schema.Struct({
   threadId: Schema.String,
@@ -51,8 +55,8 @@ export type ContactDraft = typeof ContactDraft.Type
 export const Saved = Schema.Struct({
   contacts: Schema.Array(Contact),
   messages: Schema.Array(Message),
-  /** The user turned on live voice. Without it, voice stays on this computer. */
-  live: Schema.optionalKey(Schema.Boolean)
+  /** How the user pays for live voice. Without it, voice stays on this computer. */
+  live: Schema.optionalKey(LiveWay)
 })
 export type Saved = typeof Saved.Type
 
