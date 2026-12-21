@@ -124,6 +124,22 @@ there and approve. After that you can switch back and forth in the settings. A c
 Full access means that a bot can write to and stop every thread and run any command without asking. Bots also read web
 pages, and a bad page can try to trick them. Choose it only if you accept that.
 
+## Your other apps
+
+Your bots can also work in apps such as your calendar, mail and chat, through [Executor](https://executor.sh). It is free,
+runs on your computer, and your bots never see your passwords. Install it where T3 Code runs:
+
+```sh
+curl -fsSL https://executor.sh/docs/install.sh | sh
+executor
+```
+
+Add the apps you want in the page that opens. Then add it in T3 Code under **Settings → Tools**: the command is `executor`,
+with the argument `mcp`. Now say "move my dentist to four". The bot asks before it changes something, when the app is set
+to ask. That it waits for your "yes" is a rule for the bot, not a lock.
+
+Bots that run on Claude can also use the accounts you connected in Claude itself.
+
 ## More places to use it
 
 **Your phone or laptop:** press the bot's face, then **Use on phone**, and scan the code. The device needs Tailscale,
