@@ -74,8 +74,10 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
       guard let self, let grip = self.grip else { return event }
       if event.type == .leftMouseUp {
         self.grip = nil
-        self.top = self.pill.frame.maxY
-        self.saveCorner()
+        if self.pill.frame.origin != grip.corner { // A click alone moves nothing.
+          self.top = self.pill.frame.maxY
+          self.saveCorner()
+        }
         return event
       }
       let mouse = NSEvent.mouseLocation
