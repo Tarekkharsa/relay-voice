@@ -181,11 +181,19 @@ const note = (...words) => el("small", {}, ...words)
 let looking = null
 /**
  * The way to T3 Code's page, for a user who needs a code there. Only the click itself may copy in Safari. The page opens
- * next to this one, so the code stays readable.
+ * next to this one, so the code stays readable. Inside T3 Code it takes this one's place, so there the copy comes first.
  */
 const openT3 = ({ url, code }) =>
   el("a", { className: "main", href: url, target: inT3 ? "" : "_blank", textContent: code ? "Copy code and open T3 Code" : "Open T3 Code",
-    onclick: () => { if (code) navigator.clipboard?.writeText(code).catch(() => {}) } })
+    onclick: async (event) => {
+      if (!code) return
+      if (inT3) event.preventDefault()
+      const copied = await (navigator.clipboard?.writeText(code) ?? Promise.reject()).then(() => true, () => false)
+      if (!inT3) return
+      if (copied) return location.assign(url)
+      code = undefined // The next click only opens the page.
+      say("Copy the code above yourself first. Then press the button again.")
+    } })
 /** T3 Code's page and the code to paste there, while the user gives the bots more access. */
 let pass = null
 const allow = (access) => attempt(async () => {
