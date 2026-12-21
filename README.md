@@ -9,6 +9,7 @@ opens it on your screen and tells you when it is done. Relay holds only the call
 stay in T3 Code.
 
 - **Free voice by default.** It runs on your own computer. No account, and your voice never leaves it.
+- **It tells you who needs you.** When a thread has a question, you press once and answer by voice. See [Needs you](#needs-you).
 - **Your own subscriptions.** The work runs in your T3 Code, with the Claude or Codex you already use there.
 - **Your own keys.** Relay ships with none, shares none and never asks for a password. See [Sign-ins](#sign-ins).
 - **Small, and every part can be replaced.** One [Effect](https://effect.website) service for each part.
@@ -127,6 +128,21 @@ You can also say "stop that", "call Kit" or "close this call", and tell Atlas or
 bot works, its answer waits behind the chat bubble. In Chrome and Edge the widget floats above your other windows during a
 call.
 
+## Needs you
+
+Relay watches all your threads in T3 Code, also on linked computers. When one needs you, a card appears under the widget:
+
+| The thread | You can |
+|---|---|
+| has a question | Pick an answer on the card, or press **Answer by voice** and say it in your own words |
+| needs an approval | Open it in T3 Code. Relay never approves anything, because a voice can be misheard. |
+| failed | Talk about it, for example "find out why and try again" |
+| is done, after a minute or more of work | Hear the result, or open it |
+
+Press × to put a card aside. During a live call, the bot tells you about new questions. You can also just ask "What needs me?".
+On the Mac, the number in the menu bar shows how many threads wait. To answer a thread that has full access, Relay needs
+[full access](#access) too.
+
 ## Access
 
 With "Auto", your bots cannot write to threads that have full access, and cannot link computers. To change
@@ -176,6 +192,7 @@ about. To keep the call inside T3 Code, use its desktop app and choose Settings 
 |---|---|
 | `Relay.ts` | The core: bots and calls. It knows no vendor. |
 | `Team.ts`, `T3.ts` | T3 Code, with one lasting thread for each bot |
+| `Needs.ts` | The threads in T3 Code that wait for you |
 | `Ears.ts` | Hex, speech to text |
 | `Voice.ts` | Kokoro, text to speech |
 | `Calls.ts` | Live calls, with one file for each way: `ChatGptVoice.ts` and `OpenAiVoice.ts` |

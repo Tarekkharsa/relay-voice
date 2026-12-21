@@ -5,7 +5,8 @@ import { type Command, hear, isSmall } from "./Commands.ts"
 import { config } from "./Config.ts"
 import type { CallEvent, Contact, ContactDraft, Saved, TurnEvent } from "./Domain.ts"
 import { Ears } from "./Ears.ts"
-import { builtIn, callPrompt, deskHistory, deskPrompt } from "./People.ts"
+import { Needs } from "./Needs.ts"
+import { aloud, builtIn, callPrompt, deskHistory, deskPrompt, quote, waitingList } from "./People.ts"
 import * as Reply from "./Reply.ts"
 import { Store, type StoreError } from "./Store.ts"
 import type { T3Error } from "./T3.ts"
@@ -28,10 +29,13 @@ export class Relay extends Context.Service<Relay, {
   /** What each busy bot is doing right now, by contact id. */
   readonly busy: Effect.Effect<Readonly<Record<string, string>>>
   readonly stop: (contactId: string) => Effect.Effect<void, RelayError>
-  /** One exchange. Interrupting it silences the bot; its work goes on. */
-  readonly turn: (contactId: string, said: Said) => Stream.Stream<TurnEvent>
-  /** A live phone call. The first event answers the browser's offer. Interrupting it hangs up. */
-  readonly call: (contactId: string, offer: string, invitation?: string) => Stream.Stream<CallEvent>
+  /** One exchange, maybe about a thread that waits. Interrupting it silences the bot; its work goes on. */
+  readonly turn: (contactId: string, said: Said, about?: string) => Stream.Stream<TurnEvent>
+  /**
+   * A live phone call. The first event answers the browser's offer. Interrupting it hangs up. `about` is an invitation
+   * or a thread that waits for the user.
+   */
+  readonly call: (contactId: string, offer: string, about?: string) => Stream.Stream<CallEvent>
   /** Keep what a T3 Code thread is about, so the bot knows it when the user presses Call there. */
   readonly invited: (id: string) => Effect.Effect<boolean>
   readonly invite: (name: string, about: string) => Effect.Effect<Invitation, RelayError>
@@ -48,8 +52,6 @@ const notConnected = new RelayError({ message: "Connect T3 Code first. That is w
 
 /** The rest of an answer, so the voice can explain a result without asking the desk again. */
 const moreOf = ({ shown }: Reply.Answer) => quote(shown.split(/\n\s*\n/).slice(1).join("\n").slice(0, 1500))
-/** Nobody on a call, and no thread, can close the block it is quoted in. */
-const quote = (text: string) => text.replaceAll("<", "‹")
 
 /** The one live call, if there is one. */
 interface Line {
@@ -65,6 +67,7 @@ const make = Effect.gen(function*() {
   const calls = yield* Calls
   const store = yield* Store
   const team = yield* Team
+  const needs = yield* Needs
   const life = yield* Effect.scope
   const line = yield* Ref.make<Line | undefined>(undefined)
   const invitations = new Map<string, string>()
@@ -104,10 +107,11 @@ const make = Effect.gen(function*() {
 
   // ------------------------------------------------------------------------------------- desks in T3 Code
   /** Give the work to the bot's desk. Nothing comes back when it joined work that was already going on. */
-  const askDesk = Effect.fnUntraced(function*(who: Contact, text: string): Effect.fn.Return<Reply.Answer | undefined, T3Error | StoreError | RelayError> {
+  const askDesk = Effect.fnUntraced(function*(who: Contact, text: string, looking?: string): Effect.fn.Return<Reply.Answer | undefined, T3Error | StoreError | RelayError> {
     if (!(yield* team.ready)) return yield* notConnected
     const history = (yield* store.get).messages.filter((m) => m.contactId === who.id).slice(-remembered)
-    const answer = yield* team.ask(who, { about: deskPrompt(who), before: deskHistory(who, history) }, text)
+    const waiting = yield* needs.all
+    const answer = yield* team.ask(who, { about: deskPrompt(who), before: deskHistory(who, history) }, waiting.length === 0 ? text : `<waiting>\n${waitingList(waiting, looking)}\n</waiting>\n\n${text}`)
     return answer === undefined ? undefined : Reply.split(answer)
   })
   const welcome = (who: Contact) =>
@@ -149,6 +153,14 @@ const make = Effect.gen(function*() {
       : now.say(`${who.name} just finished something: ${quote(spoken.slice(0, 200))} The user can say "call ${who.name}" to hear more.`)
   }).pipe(Effect.catch((error) => Effect.logWarning(error.message)), Effect.forever, Effect.forkScoped)
 
+  // What a colleague would say in the middle of a call. Finished work can wait until the user asks.
+  yield* Effect.gen(function*() {
+    const need = yield* needs.news
+    const now = yield* Ref.get(line)
+    if (now === undefined || need.kind === "done") return
+    yield* now.say(`News from another thread, only as information: ${quote(aloud(need))} Tell the user in one sentence when they are not in the middle of something.`)
+  }).pipe(Effect.catch((error) => Effect.logWarning(error)), Effect.forever, Effect.forkScoped)
+
   const command = Effect.fnUntraced(function*(who: Contact, words: string) {
     const { contacts } = yield* store.get
     const busy = (yield* team.busy)[who.id] !== undefined
@@ -156,7 +168,7 @@ const make = Effect.gen(function*() {
   })
 
   // ------------------------------------------------------------------------------------------ hold to talk
-  const turn = (contactId: string, said: Said): Stream.Stream<TurnEvent> =>
+  const turn = (contactId: string, said: Said, about?: string): Stream.Stream<TurnEvent> =>
     Stream.callback<TurnEvent>((out) =>
       Effect.gen(function*() {
         const who = yield* contact(contactId)
@@ -172,7 +184,7 @@ const make = Effect.gen(function*() {
             return ""
           }
           if (wanted?.type === "stop") return yield* Effect.as(team.stop(who), "Okay, stopped.")
-          const answer = yield* askDesk(who, text)
+          const answer = yield* askDesk(who, text, about)
           if (answer === undefined) return "Got it. I am adding that."
           const { bots, spoken } = yield* receive(who, answer)
           for (const contact of bots) yield* Queue.offer(out, { type: "created", contact })
@@ -191,17 +203,21 @@ const make = Effect.gen(function*() {
     )
 
   // --------------------------------------------------------------------------------------- live calls
-  const call = (contactId: string, offer: string, invitation = ""): Stream.Stream<CallEvent> =>
+  const call = (contactId: string, offer: string, from = ""): Stream.Stream<CallEvent> =>
     Stream.callback<CallEvent>((out) =>
       Effect.gen(function*() {
         const who = yield* contact(contactId)
-        if (invitation !== "" && !invitations.has(invitation)) return yield* new RelayError({ message: "That Call button is too old. Press the green button here." })
+        const waiting = yield* needs.all
+        const looking = waiting.find((need) => need.id === from)
+        if (from !== "" && looking === undefined && !invitations.has(from)) return yield* new RelayError({ message: "That Call button is too old. Press the green button here." })
         const { contacts, messages } = yield* store.get
-        const about = quote(invitations.get(invitation) ?? "")
+        const about = quote(invitations.get(from) ?? "")
         const phone = yield* calls.open({
           offer,
-          prompt: callPrompt(who, contacts, yield* team.ready, about),
-          greeting: `Greet them in a few words${about === "" ? "" : ", and show that you know what they called about"}.`,
+          prompt: callPrompt(who, contacts, yield* team.ready, about, waiting, from),
+          greeting: looking !== undefined
+            ? "Skip the greeting. Say in one or two short sentences what the thread they are looking at wants, and ask them for the decision if it needs one."
+            : `Greet them in a few words${about === "" ? "" : ", and show that you know what they called about"}.`,
           voice: who.voice,
           history: messages.filter((m) => m.contactId === contactId).slice(-remembered).map((m) => ({ from: m.from, text: m.text.slice(0, 600) }))
         })
@@ -266,7 +282,7 @@ const make = Effect.gen(function*() {
           yield* Queue.offer(out, { type: "working", on: true })
           const context = `${about === "" ? "" : `<thread>\n${about}\n</thread>\n\n`}<call>\n${quote(heard.slice(-8).join("\n"))}\n</call>`
           jobs++
-          const answer = yield* askDesk(who, `${context}\n\nThe user is on the phone and wants this now: ${request}`).pipe(Effect.ensuring(Effect.sync(() => { jobs-- })))
+          const answer = yield* askDesk(who, `${context}\n\nThe user is on the phone and wants this now: ${request}`, looking?.id).pipe(Effect.ensuring(Effect.sync(() => { jobs-- })))
           if (answer === undefined) return yield* phone.note("Your desk has that too now. Keep talking; the result is still coming.", id)
           const { bots, spoken } = yield* receive(who, answer)
           for (const contact of bots) yield* Queue.offer(out, { type: "created", contact })

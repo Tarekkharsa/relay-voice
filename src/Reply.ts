@@ -40,7 +40,7 @@ export interface Answer {
   readonly hangup?: boolean
 }
 /** Built from the two ids alone, so a bot can open a thread and nothing else. */
-const threadAddress = (link: string): string | undefined => {
+export const threadAddress = (link: string): string | undefined => {
   const [, place, thread] = /(?:t3-thread:\/\/v2|https:\/\/app\.t3\.codes\/threads)\/([\w-]+)\/([\w%:.-]+)/.exec(link) ?? []
   try {
     return place === undefined || thread === undefined ? undefined : `t3code://threads/${place}/${encodeURIComponent(decodeURIComponent(thread))}`

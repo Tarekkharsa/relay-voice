@@ -1,7 +1,7 @@
 /** Everything another program can ask Relay to do. The OpenAPI file and the handlers both come from this. */
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { Access, Contact, LiveWay, Message } from "./Domain.ts"
+import { Access, Contact, LiveWay, Message, Need } from "./Domain.ts"
 import { Status } from "./Status.ts"
 
 export class Refused extends Schema.TaggedError<Refused>()("Refused", { message: Schema.String }) {}
@@ -18,6 +18,8 @@ export const Snapshot = Schema.Struct({
   results: Schema.Record(Schema.String, Message),
   /** What each busy bot is doing right now, by contact id. */
   busy: Schema.Record(Schema.String, Schema.String),
+  /** The user's threads that have a question, need an approval, failed or are done. The most urgent comes first. */
+  needs: Schema.Array(Need),
   voices: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
   /** Live calls, hold to talk (ears and voice), and the place where the bots work. */
   calls: Schema.Struct({ ...Status.fields, way: Schema.optionalKey(LiveWay) }),
@@ -46,6 +48,8 @@ export class Api extends HttpApi.make("relay").add(
     HttpApiEndpoint.delete("remove", "/api/contacts/:id", { params: id, error: refused }),
     /** Stop what a bot is working on, and its helpers. */
     HttpApiEndpoint.post("stop", "/api/contacts/:id/stop", { params: id, error: refused }),
+    /** Answer the question of a thread that waits: an option's `value`, or other words. */
+    HttpApiEndpoint.post("answer", "/api/needs", { payload: Schema.Struct({ id: Schema.String, answer: Schema.NonEmptyString }), error: refused }),
     /**
      * Relay's own sign-in to T3 Code: its page, where the user decides, and a code to paste there. With `access`, this
      * changes what the bots may do. No page in the answer means it is done, because T3 Code allowed that much before.

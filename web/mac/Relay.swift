@@ -126,7 +126,8 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
   // ------------------------------------------------------------------------------- menu bar, shortcut
 
   private func makeMenu() {
-    icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    icon.button?.imagePosition = .imageLeading
     icon.button?.image = NSImage(systemSymbolName: "phone.bubble", accessibilityDescription: "Relay") ?? NSImage(systemSymbolName: "phone", accessibilityDescription: "Relay")
     let menu = NSMenu()
     menu.delegate = self
@@ -191,6 +192,8 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     if said["drag"] != nil { grip = (NSEvent.mouseLocation, pill.frame.origin) }
     if said["hide"] != nil { pill.orderOut(nil) }
     if said["browser"] != nil { NSWorkspace.shared.open(address) }
+    // How many threads wait for the user, so a hidden pill still tells.
+    if let waiting = said["waiting"] as? Int { icon.button?.title = waiting > 0 ? " \(waiting)" : "" }
     if let call = said["call"] as? Bool { holdPlayButtons(call) }
     // Only a thread in T3 Code. A page must not open anything else on this Mac.
     if let thread = (said["open"] as? String).flatMap({ URL(string: $0) }), thread.scheme == "t3code", thread.host == "threads", thread.query == nil {

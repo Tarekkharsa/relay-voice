@@ -13,7 +13,9 @@ import { config } from "./Config.ts"
 import { CallEvent, TurnEvent } from "./Domain.ts"
 import { Door } from "./Door.ts"
 import { Ears } from "./Ears.ts"
+import { Needs } from "./Needs.ts"
 import { peerOf } from "./Peer.ts"
+import { aloud } from "./People.ts"
 import { Plug } from "./Plug.ts"
 import { Relay, type Said } from "./Relay.ts"
 import { T3 } from "./T3.ts"
@@ -31,6 +33,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
   const calls = yield* Calls
   const t3 = yield* T3
   const away = yield* Away
+  const needs = yield* Needs
   const goOn = yield* Ref.make<{ readonly step: typeof GoOn.Type; readonly until: number } | undefined>(undefined)
   return handlers.handleAll({
     snapshot: () =>
@@ -48,6 +51,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
           calls: yield* calls.status,
           ...(key === undefined ? {} : { key }),
           busy: yield* relay.busy,
+          needs: yield* needs.all,
           t3: { ...(yield* t3.status), access: yield* t3.access },
           version: config.version,
           ...(next === undefined || next.until < (yield* Clock.currentTimeMillis) ? {} : { goOn: next.step })
@@ -56,6 +60,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
     change: ({ params, payload }) => relay.change(params.id, payload).pipe(Effect.mapError(refuse)),
     remove: ({ params }) => relay.remove(params.id).pipe(Effect.mapError(refuse)),
     stop: ({ params }) => relay.stop(params.id).pipe(Effect.mapError(refuse)),
+    answer: ({ payload }) => needs.answer(payload.id, payload.answer).pipe(Effect.mapError(refuse)),
     connect: Effect.fn(function*({ payload: { access, inBrowser }, request }) {
       if (access !== undefined && (yield* t3.status).state === "ready" && (yield* t3.allow(access).pipe(Effect.mapError(refuse)))) return {}
       if (inBrowser === true) return { browser: true }
@@ -103,22 +108,25 @@ const newsOf = <S extends Schema.ConstraintCodec<unknown, unknown, never, never>
 const turnNews = newsOf(TurnEvent)
 const callNews = newsOf(CallEvent)
 
+/** What the user talks about: a Call button's id, or a thread that waits for them. */
+const From = Schema.Struct({ from: Schema.optional(Schema.String) })
 const Live = HttpRouter.use(Effect.fnUntraced(function*(router) {
   const relay = yield* Relay
   const contactId = Effect.map(HttpRouter.schemaPathParams(Schema.Struct({ id: Schema.String })), ({ id }) => id)
   /** Hold to talk, or one typed message. */
   yield* router.add("POST", "/api/contacts/:id/turn", Effect.gen(function*() {
     const id = yield* contactId
+    const { from } = yield* HttpRouter.schemaParams(From)
     const request = yield* HttpServerRequest.HttpServerRequest
     const said: Said = request.headers["content-type"] === "audio/wav"
       ? { audio: new Uint8Array(yield* request.arrayBuffer) }
       : { text: yield* request.text }
-    return turnNews(relay.turn(id, said))
+    return turnNews(relay.turn(id, said, from))
   }))
   /** A live call. The body is the browser's WebRTC offer, and closing the request hangs up. */
   yield* router.add("POST", "/api/contacts/:id/call", Effect.gen(function*() {
     const id = yield* contactId
-    const { from } = yield* HttpRouter.schemaParams(Schema.Struct({ from: Schema.optional(Schema.String) }))
+    const { from } = yield* HttpRouter.schemaParams(From)
     return callNews(relay.call(id, yield* (yield* HttpServerRequest.HttpServerRequest).text, from))
   }))
 }))
@@ -135,11 +143,14 @@ const Back = HttpRouter.use(Effect.fnUntraced(function*(router) {
   }))
 }))
 
+/** A voice reads a sample, or what a waiting thread says. */
 const Preview = HttpRouter.use(Effect.fnUntraced(function*(router) {
   const voice = yield* Voice
+  const needs = yield* Needs
   yield* router.add("GET", "/api/preview", Effect.gen(function*() {
-    const query = yield* HttpRouter.schemaParams(Schema.Struct({ voice: Schema.String, speed: Schema.NumberFromString }))
-    const wav = yield* voice.say("Hi, this is how I sound.", pickVoice(query.voice), pickSpeed(query.speed))
+    const query = yield* HttpRouter.schemaParams(Schema.Struct({ voice: Schema.String, speed: Schema.NumberFromString, need: Schema.optional(Schema.String) }))
+    const need = (yield* needs.all).find((n) => n.id === query.need)
+    const wav = yield* voice.say(need === undefined ? "Hi, this is how I sound." : aloud(need), pickVoice(query.voice), pickSpeed(query.speed))
     return HttpServerResponse.uint8Array(wav, { contentType: "audio/wav" })
   }))
 }))

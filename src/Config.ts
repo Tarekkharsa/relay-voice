@@ -31,6 +31,9 @@ export const config = {
   home: env.RELAY_HOME ?? join(homedir(), "Relay"),
   /** How often to look for answers from desks nobody is waiting for. */
   deskSeconds: Number(env.RELAY_DESK_SECONDS ?? 4),
+  /** A thread that worked at least this long tells the user when it is done, and for how long it does. */
+  longSeconds: Number(env.RELAY_LONG_SECONDS ?? 60),
+  doneMinutes: Number(env.RELAY_DONE_MINUTES ?? 30),
   /** The model behind each brain when a bot has a T3 thread. */
   desks: {
     claude: { instanceId: "claudeAgent", model: env.RELAY_DESK_CLAUDE ?? "claude-sonnet-5-5", options: { effort: "low" } },

@@ -108,6 +108,55 @@ const show = (wanted) => {
   fit()
 }
 
+// --------------------------------------------------------------------------------------- needs you
+/** Threads the user put aside on this device, by the id of what they wanted. */
+let aside = JSON.parse(localStorage.getItem("relay.aside") ?? "[]")
+const putAside = (ids) => { aside = ids; localStorage.setItem("relay.aside", JSON.stringify(ids)) }
+/** The one on the card, and the one the user answers with the free voice. */
+let shown = null, about = null
+const needs = () => state.needs.filter((need) => !aside.includes(need.id))
+const happened = { question: "has a question", approval: "needs your OK", failed: "did not work", done: "is done" }
+const headline = (need) => `${need.title} ${happened[need.kind]}`
+const answer = (need, value) => attempt(async () => {
+  await api("POST", "/api/needs", { id: need.id, answer: value })
+  const sent = `Sent. ${need.title} goes on.`
+  say(sent, true)
+  setTimeout(() => { if (told === sent) { say(""); render() } }, 4000)
+})
+/** In a call the bot starts with it. With the free voice, it is read aloud, and the next words are about it. */
+const talkAbout = async (need) => {
+  if (state.calls.state === "ready") {
+    if (await popOut(need.id)) return
+    await float()
+    return dial(need.id)
+  }
+  about = need.id
+  render()
+  await preview(person().voice, person().speed, need.id)
+}
+const card = (need, at, count) => {
+  const [question] = need.questions, free = state.calls.state !== "ready"
+  const easy = !need.locked && need.questions.length === 1 && !question.several && question.options.length <= 4 ? question.options : []
+  const open = need.address && el(app ? "button" : "a", { className: need.kind === "approval" || need.locked ? "main" : "quiet", textContent: "Open in T3 Code",
+    ...(app ? { type: "button", onclick: () => openThread(need.address) } : { href: need.address }) })
+  return [
+    el("div", { className: "row" },
+      el("b", { textContent: headline(need) }),
+      count > 1 ? el("button", { type: "button", className: "plain", textContent: `${at + 1} of ${count} ›`, onclick: () => { shown = needs()[(at + 1) % count].id; about = null; render() }, attrs: { "aria-label": `Next of ${count}` } }) : null,
+      el("button", { type: "button", className: "plain aside", textContent: "×", title: "Put aside", onclick: () => { putAside([...aside, need.id]); about = null; render() }, attrs: { "aria-label": "Put aside" } })),
+    el("p", { textContent: need.text }),
+    need.questions.length > 1 ? note(`And ${need.questions.length - 1} more. Answer them all in one go.`) : null,
+    need.computer ? note(`On ${need.computer}`) : null,
+    easy.length ? el("div", { className: "options" }, ...easy.map((option) => el("button", { type: "button", className: "quiet", textContent: option.label, title: option.description ?? "", onclick: () => answer(need, option.value) }))) : null,
+    need.kind === "question" && need.locked ? note("This thread has more access than Relay, so answer it in T3 Code. Or choose Full access in the settings.") : null,
+    about === need.id ? note("Hold the microphone and say what you want.") : null,
+    el("div", { className: "options" },
+      need.kind === "approval" || about === need.id || (need.kind === "question" && need.locked) || (free && state.ears.state !== "ready") ? null
+        : el("button", { type: "button", className: "main", textContent: need.kind === "question" ? "Answer by voice" : "Talk about it", onclick: () => talkAbout(need) }),
+      open || null)
+  ].filter(Boolean)
+}
+
 const render = () => {
   const who = person(), at = state.contacts.indexOf(who), works = state.t3.state === "ready", calls = state.calls.state === "ready"
   current = who.id
@@ -117,8 +166,7 @@ const render = () => {
   $("app").style.setProperty("--bot", colours[at % 6])
   $("name").textContent = who.name
   $("status").textContent = told && floating && !small ? told // That window has no room for the notice itself.
-    : holding ? "Listening…" : live ? "Thinking…" : phone ? "Calling…" : state.busy[who.id] ? `${state.busy[who.id]}…` : fresh ? "Has a new result" : calls ? who.role : state.ears.state !== "ready" ? state.ears.text : state.voice.state === "starting" ? state.voice.text : "Hold to talk"
-  $("status").title = $("status").textContent
+    : holding ? "Listening…" : live ? "Thinking…" : phone ? "Calling…" : state.busy[who.id] ? `${state.busy[who.id]}…` : fresh ? "Has a new result" : calls ? who.role : state.ears.state !== "ready" ? state.ears.text : state.voice.state === "starting" ? state.voice.text : about ? "Hold to answer" : "Hold to talk"
   $("app").classList.toggle("oncall", phone !== null && phone.since > 0)
   $("app").classList.toggle("busy", state.busy[who.id] !== undefined)
   $("chat").classList.toggle("new", fresh || state.contacts.some((c) => isNew(c.id)))
@@ -137,8 +185,14 @@ const render = () => {
       : el("span", { textContent: "T3 Code asks for a sign-in code. In T3 Code on this computer, choose Settings → Sharing & access → Create link, and copy the code." }), openT3(pass)]
     : [el("span", { textContent: "Your bots work in T3 Code" }), el("button", { type: "button", className: "main", textContent: "Connect", onclick: () => connect() })])
   $("setup").hidden = works || phone !== null || (floating !== null && !small)
+  // One card, only while nothing else is going on. In the small window it makes room for an open panel.
+  const waiting = needs(), turn = Math.max(0, waiting.findIndex(({ id }) => id === shown)), need = waiting[turn]
+  $("needs").hidden = !need || !works || phone !== null || (small && panel !== null) || (floating !== null && !small)
+  if (!$("needs").hidden) draw("needs", [need, turn, waiting.length, about, state.calls.state, state.ears.state], () => card(need, turn, waiting.length))
+  if (need && $("needs").hidden && !phone && !live && !holding && !told && !state.busy[who.id]) $("status").textContent = headline(need)
   $("panel").hidden = panel === null
   for (const [button, name] of [["who", "bots"], ["chat", "said"], ["gear", "settings"]]) $(button).setAttribute("aria-expanded", String(panel === name))
+  $("status").title = $("status").textContent
   document.documentElement.classList.toggle("away", out)
   if (panel) draw("panel", [panel, ...panels[panel].data(who, works, calls)], () => panels[panel].build(who, works, calls).filter(Boolean))
   if (small) fit()
@@ -336,6 +390,9 @@ const refresh = async () => {
     state = await api("GET", "/api/state")
     if (missed) say("")
     missed = 0
+    if (aside.some((id) => !state.needs.some((need) => need.id === id))) putAside(aside.filter((id) => state.needs.some((need) => need.id === id)))
+    if (about && !state.needs.some((need) => need.id === about)) about = null
+    app?.postMessage({ waiting: needs().length })
     version ??= state.version
     if (version !== state.version && mayReload()) return location.reload()
     // The user approved it on T3 Code's page, which was another tab or another browser.
@@ -438,7 +495,7 @@ const float = async () => {
 /** Room for the panel. Browsers allow this only right after a click. */
 const fit = () => {
   if (!floating) return
-  const under = small ? [$("notice"), $("setup")].filter((part) => !part.hidden).map((part) => part.offsetHeight + 8) : []
+  const under = small ? [$("notice"), $("setup"), $("needs")].filter((part) => !part.hidden).map((part) => part.offsetHeight + 8) : []
   if (panel !== null) under.push($("panel").scrollHeight + 12)
   const height = Math.min(small ? 580 : 420, under.reduce((sum, part) => sum + part, size.height))
   if (small && innerHeight === height) return
@@ -475,10 +532,10 @@ const hush = () => {
   playAt = 0
   speaking(false)
 }
-const preview = async (voice, speed) => {
+const preview = async (voice, speed, need) => {
   if (state.voice.state !== "ready") return
   hush()
-  const response = await fetch(`/api/preview?voice=${voice}&speed=${speed}`)
+  const response = await fetch(`/api/preview?voice=${voice}&speed=${speed}${need ? `&need=${encodeURIComponent(need)}` : ""}`)
   if (response.ok) await play(await response.arrayBuffer())
 }
 /** Live news from Relay: one JSON object per line. */
@@ -517,7 +574,7 @@ const hangUp = (why = "") => {
   if (why) say(why)
   refresh()
 }
-/** `from` is a Call button in a T3 Code thread. The bot then knows what that thread is about. */
+/** `from` is a Call button in a T3 Code thread, or a thread that waits. The bot then knows what that thread is about. */
 const dial = async (from = "") => {
   hangUp()
   hush()
@@ -621,10 +678,11 @@ const micProblem = (error) => error.name === "NotAllowedError" ? "Allow the micr
 const exchange = async (body) => {
   const mine = { contactId: current, you: "", bot: "…", abort: new AbortController() }
   live = mine
+  const from = about ? `?from=${encodeURIComponent(about)}` : ""
   render()
   try {
     let order = Promise.resolve()
-    await news(`/api/contacts/${current}/turn`, { method: "POST", headers: { "x-relay": "1", "content-type": "audio/wav" }, body, signal: mine.abort.signal }, async (event) => {
+    await news(`/api/contacts/${current}/turn${from}`, { method: "POST", headers: { "x-relay": "1", "content-type": "audio/wav" }, body, signal: mine.abort.signal }, async (event) => {
       if (event.type === "heard") mine.you = event.text
       if (event.type === "say") {
         mine.bot = `${mine.bot} ${event.text}`.replace(/^…/, "").trim()

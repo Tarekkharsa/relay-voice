@@ -5,6 +5,7 @@ import * as Calls from "./Calls.ts"
 import { config } from "./Config.ts"
 import * as Door from "./Door.ts"
 import * as Ears from "./Ears.ts"
+import * as Needs from "./Needs.ts"
 import * as Plug from "./Plug.ts"
 import * as Relay from "./Relay.ts"
 import * as Server from "./Server.ts"
@@ -18,7 +19,8 @@ const Engines = Layer.mergeAll(
   Calls.layer, // Live calls: a ChatGPT plan or an OpenAI key, off until the user picks one
   Ears.layer, //  Hold to talk, the default: Hex
   Voice.layer, // Kokoro
-  Team.layer //   T3 Code: a thread for each bot, where it works
+  Team.layer, //  T3 Code: a thread for each bot, where it works
+  Needs.layer //  T3 Code: the user's threads that wait for them
 )
 
 const App = Server.layer.pipe(

@@ -58,6 +58,37 @@ export const ContactDraft = Schema.Struct({
 })
 export type ContactDraft = typeof ContactDraft.Type
 
+export const Question = Schema.Struct({
+  id: Schema.String,
+  question: Schema.String,
+  /** `value` is what the thread wants to get back. */
+  options: Schema.Array(Schema.Struct({ label: Schema.String, value: Schema.String, description: Schema.optionalKey(Schema.String) })),
+  /** The user may pick more than one. */
+  several: Schema.Boolean
+})
+export type Question = typeof Question.Type
+
+/** A thread in T3 Code that the user should know about. */
+export const Need = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["question", "approval", "failed", "done"]),
+  title: Schema.String,
+  /** One or two sentences: the question, or how it ended. */
+  text: Schema.String,
+  questions: Schema.Array(Question),
+  threadId: Schema.String,
+  requestId: Schema.optionalKey(Schema.String),
+  /** Another computer that is linked in T3 Code. Missing for this one. */
+  environmentId: Schema.optionalKey(Schema.String),
+  computer: Schema.optionalKey(Schema.String),
+  /** Opens the thread in T3 Code's app. */
+  address: Schema.optionalKey(Schema.String),
+  /** The thread has more access than Relay, so only the user can answer there. */
+  locked: Schema.Boolean,
+  at: Schema.String
+})
+export type Need = typeof Need.Type
+
 export const Saved = Schema.Struct({
   contacts: Schema.Array(Contact),
   messages: Schema.Array(Message),
