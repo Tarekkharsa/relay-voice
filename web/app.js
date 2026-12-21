@@ -210,7 +210,6 @@ const pick = (way) => {
   ticket = null
   say("")
   const { calls, key } = state
-  if (way === "local" && calls.way) return attempt(() => api("DELETE", "/api/live"))
   if (way === "openai" && calls.way !== way && key) return turnOn(way)
   render()
 }
@@ -223,7 +222,12 @@ const turnOn = (way, choice = {}) => attempt(async () => {
   ticket = { url, code, copied: await navigator.clipboard.writeText(code).then(() => true, () => false) }
 })
 const ways = {
-  local: { label: "Free", build: () => [note("Runs on this computer and costs nothing. Hold the microphone to talk.")] },
+  local: {
+    label: "Free",
+    build: (on) => [
+      note("Runs on this computer and costs nothing. Hold the microphone to talk."),
+      on ? null : el("button", { type: "button", className: "main", textContent: "Turn off live calls", onclick: () => attempt(() => api("DELETE", "/api/live")) })]
+  },
   chatgpt: {
     label: "ChatGPT",
     build: (on) => {
