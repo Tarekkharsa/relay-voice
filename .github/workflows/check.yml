@@ -5,13 +5,12 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -26,76 +25,24 @@ jobs:
       - run: pnpm test
       - name: Hex starts
         run: node test/hex.mjs
-      - name: The Mac app builds
-        if: runner.os == 'macOS'
-        run: xcrun swiftc -O -swift-version 5 web/mac/Relay.swift -o /tmp/Relay
   install:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [22, 26] # too old, so Relay gets its own; and new enough
-    runs-on: ${{ matrix.os }}
-    env:
-      RELAY_SOURCE: file:///tmp/relay.tar.gz
+        include:
+          - { node: 22, uses: own } # too old, so Relay gets its own
+          - { node: 26, uses: given } # new enough
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-      - run: git archive --prefix=relay/ -o /tmp/relay.tar.gz HEAD
       - name: A user session, so services can run
-        if: runner.os == 'Linux'
         run: |
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-      - name: It leaves another Relay alone
-        run: |
-          mkdir -p /tmp/other/api && echo '{}' > /tmp/other/api/state
-          python3 -m http.server 4820 --directory /tmp/other >/dev/null 2>&1 & other=$!
-          sleep 2
-          sh < install.sh | grep "already have Relay"
-          kill $other
-          test ! -e ~/.relay
-      - name: Install
-        run: sh < install.sh
-      - name: It runs, and an update keeps what it saved
-        run: |
-          curl -fsS http://localhost:4820/api/state >/dev/null
-          if [ ${{ matrix.node }} = 26 ]; then test ! -e ~/.relay/node-*; else ls -d ~/.relay/node-*; fi
-          ~/.relay/tools/node --version
-          echo mine > ~/.relay/data/keep
-          sh < install.sh
-          curl -fsS http://localhost:4820/api/state >/dev/null
-          grep mine ~/.relay/data/keep
-      - name: Another user of this computer gets nothing
-        run: |
-          test "$(sudo -u nobody curl -s -o /dev/null -w '%{http_code}' http://localhost:4820/api/state)" = 403
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4820/api/state)" = 200
-      - name: A version that cannot start is taken back
-        run: |
-          mkdir /tmp/bad && tar xzf /tmp/relay.tar.gz -C /tmp/bad
-          echo 'throw new Error("broken")' > /tmp/bad/relay/src/main.ts
-          tar czf /tmp/bad.tar.gz -C /tmp/bad relay
-          if RELAY_SOURCE=file:///tmp/bad.tar.gz sh < install.sh; then exit 1; fi
-          curl -fsS http://localhost:4820/api/state >/dev/null
-          if grep broken ~/.relay/app/src/main.ts; then exit 1; fi
-      - name: Stop and start
-        run: |
-          ~/.local/bin/relay stop
-          sleep 2
-          if curl -fs http://localhost:4820/api/state >/dev/null; then exit 1; fi
-          ~/.local/bin/relay start
-          curl -fsS http://localhost:4820/api/state >/dev/null
-      - name: Uninstall leaves nothing
-        run: |
-          ~/.local/bin/relay uninstall
-          sleep 2
-          test ! -e ~/.relay
-          test ! -e ~/.local/bin/relay
-          test ! -e ~/Library/LaunchAgents/app.relay.server.plist
-          test ! -e ~/.config/systemd/user/relay.service
-          if curl -fs http://localhost:4820/api/state >/dev/null; then exit 1; fi
+      - run: test/install.sh ${{ matrix.uses }}
   no-systemd:
     runs-on: ubuntu-latest
     env:

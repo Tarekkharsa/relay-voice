@@ -1,0 +1,39 @@
+# GitHub often has no Mac free, so this asks for one Mac only, and before a release instead of after it.
+name: Mac
+on:
+  push:
+    branches: ["release/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: ./setup.sh
+      - run: pnpm check
+      - run: pnpm test
+      - name: Hex starts
+        run: node test/hex.mjs
+      - name: The Mac app builds
+        run: xcrun swiftc -O -swift-version 5 web/mac/Relay.swift -o /tmp/Relay
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: test/install.sh own
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: test/install.sh given
