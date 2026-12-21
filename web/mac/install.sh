@@ -3,6 +3,16 @@
 # To remove it: quit Relay from the menu bar and move ~/Applications/Relay.app to the Trash.
 set -eu
 
+# macOS refuses to open the app for a moment after the old one quit.
+show() {
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if open "$app" 2>/dev/null; then return; fi
+    sleep 0.5
+  done
+  echo "The Mac app is ready, but macOS did not open it. Open it yourself: $app"
+  exit 0
+}
+
 install() {
   address=${1:-}
   case $address in
@@ -29,7 +39,7 @@ install() {
   # A new build can make macOS ask for the microphone again.
   if [ "${2:-}" = --if-changed ] && cmp -s "$source" "$app/Contents/Resources/Relay.swift" && [ "$(defaults read "$app/Contents/Info" RelayAddress 2>/dev/null)" = "$address" ]; then
     echo "The Mac app is up to date."
-    open "$app"
+    show
     exit 0
   fi
   echo "Building Relay…"
@@ -60,7 +70,7 @@ PLIST
   mkdir -p "$HOME/Applications"
   rm -rf "$app"
   mv "$new" "$app"
-  open "$app"
+  show
   echo "Relay is running ($(du -sh "$app" | cut -f1 | tr -d ' ')). Look for the pill at the top right and the phone in the menu bar."
 }
 
