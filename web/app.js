@@ -208,7 +208,7 @@ const ways = {
       const key = el("input", { type: "password", placeholder: "sk-…", required: true, autocomplete: "off", spellcheck: false, attrs: { "aria-label": "OpenAI API key" } })
       return [
         el("form", { className: "row", onsubmit: (e) => { e.preventDefault(); turnOn("openai", key.value) } }, key, el("button", { className: "main", textContent: "Save" })),
-        note("Live calls, about $0.05 a minute, billed by OpenAI. The key stays on this computer. ", el("a", { href: "https://platform.openai.com/api-keys", target: "_blank", rel: "noreferrer", textContent: "Get a key" }))]
+        note("Live calls, about $0.05 a minute, billed by OpenAI. Only your own Relay keeps the key. ", el("a", { href: "https://platform.openai.com/api-keys", target: "_blank", rel: "noreferrer", textContent: "Get a key" }))]
     }
   }
 }

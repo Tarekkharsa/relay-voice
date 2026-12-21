@@ -73,7 +73,8 @@ only with a stand-in for OpenAI, so please [report](https://github.com/Tarekkhar
 
 ## Sign-ins
 
-Everybody runs their own Relay with their own accounts. There is no Relay account and no Relay server.
+Everybody installs their own Relay, on their own computer, with their own accounts. There is no Relay account and no
+shared Relay server, and nobody can use yours: it answers only your own devices.
 
 | What | How | Where the key is |
 |---|---|---|
