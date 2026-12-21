@@ -13,7 +13,7 @@ esac
 node -e 'if (Number(process.versions.node.split(".")[0]) < 24) { console.error("Relay needs Node 24 or newer."); process.exit(1) }'
 command -v pnpm >/dev/null || { echo "Relay needs pnpm: https://pnpm.io/installation" >&2; exit 1; }
 
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile "$@"
 mkdir -p vendor
 if [ ! -e vendor/hex ]; then
   curl -fL -o "vendor/$file.new" "https://github.com/anomalyco/hex/releases/download/v$version/$file"
@@ -27,4 +27,4 @@ if [ ! -e vendor/hex ]; then
     *) chmod +x "vendor/$file.new" && mv "vendor/$file.new" vendor/hex ;;
   esac
 fi
-echo "Ready. Run: pnpm start"
+echo "Ready."

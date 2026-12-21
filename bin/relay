@@ -1,0 +1,123 @@
+#!/bin/sh
+# The `relay` command: keeps Relay running in the background, as a normal service of this user.
+set -eu
+
+home="$HOME/.relay"
+settings="$home/settings.env"
+port=$(sed -n 's/^RELAY_PORT=//p' "$settings" 2>/dev/null | tail -1)
+address="http://localhost:${port:-4820}"
+label=app.relay.server
+plist="$HOME/Library/LaunchAgents/$label.plist"
+unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/relay.service"
+log="$home/data/relay.log"
+mac=false
+[ "$(uname -s)" = Darwin ] && mac=true
+systemd() { ! $mac && systemctl --user show-environment >/dev/null 2>&1; }
+answers() { curl -fs -o /dev/null --max-time 2 "$address/api/state"; }
+running() { if $mac; then launchctl print "$(domain)/$label" >/dev/null 2>&1; else systemd && systemctl --user is-active -q relay; fi; }
+# A Mac without a screen, reached with ssh, has no "gui" domain.
+domain() { if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then echo "gui/$(id -u)"; else echo "user/$(id -u)"; fi; }
+
+stop() {
+  if $mac; then
+    launchctl bootout "$(domain)/$label" 2>/dev/null || true
+    rm -f "$plist"
+  elif systemd; then
+    systemctl --user disable --now -q relay 2>/dev/null || true
+  fi
+}
+
+start() {
+  if ! running && answers; then
+    echo "Another Relay already runs at $address. Stop that one first." >&2
+    exit 1
+  fi
+  # Relay starts codex, t3 and tailscale, so the service needs the PATH of this terminal.
+  if $mac; then
+    stop
+    xml() { printf %s "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+    mkdir -p "$(dirname "$plist")"
+    cat >"$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$label</string>
+<key>ProgramArguments</key><array><string>$(xml "$home/node/bin/node")</string><string>--env-file-if-exists=$(xml "$settings")</string><string>src/main.ts</string></array>
+<key>WorkingDirectory</key><string>$(xml "$home/app")</string>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$PATH:$home/node/bin")</string></dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>StandardOutPath</key><string>$(xml "$log")</string>
+<key>StandardErrorPath</key><string>$(xml "$log")</string>
+</dict></plist>
+PLIST
+    # macOS needs a moment after the old one stopped.
+    for try in 1 2 3 4 5; do
+      launchctl bootstrap "$(domain)" "$plist" 2>/dev/null && break
+      [ "$try" = 5 ] && { echo "macOS did not start Relay. Try: relay run" >&2; exit 1; }
+      sleep 1
+    done
+  elif systemd; then
+    plain() { printf %s "$1" | sed 's/[\\"]/\\&/g; s/%/%%/g'; }
+    mkdir -p "$(dirname "$unit")"
+    cat >"$unit" <<UNIT
+[Unit]
+Description=Relay, a call button for T3 Code
+[Service]
+WorkingDirectory=$(plain "$home/app")
+Environment="PATH=$(plain "$PATH:$home/node/bin")"
+ExecStart="$(plain "$home/node/bin/node")" "--env-file-if-exists=$(plain "$settings")" src/main.ts
+StandardOutput=append:$(plain "$log")
+StandardError=append:$(plain "$log")
+Restart=on-failure
+RestartSec=3
+[Install]
+WantedBy=default.target
+UNIT
+    systemctl --user daemon-reload
+    systemctl --user enable -q relay
+    systemctl --user restart relay
+  else
+    echo "This computer has no systemd, so Relay cannot start by itself. Start it with: relay run" >&2
+    exit 3
+  fi
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    answers && return
+    sleep 1
+  done
+  tail -15 "$log" >&2
+  echo "Relay did not start. The lines above say why." >&2
+  exit 1
+}
+
+case ${1:-open} in
+  open)
+    if $mac; then open "$address"; elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null; then xdg-open "$address" >/dev/null 2>&1 & else echo "$address"; fi ;;
+  address) echo "$address" ;;
+  start) start ;;
+  stop) stop ;;
+  run) cd "$home/app" && PATH="$PATH:$home/node/bin" exec "$home/node/bin/node" --env-file-if-exists="$settings" src/main.ts ;;
+  log) tail -n 50 "$log" ;;
+  app) sh "$home/app/web/mac/install.sh" "$address" ;;
+  update) curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh | sh ;;
+  uninstall)
+    # Hands back Relay's key for T3 Code before the file with the key goes.
+    curl -fs -o /dev/null --max-time 5 -X DELETE -H "x-relay: 1" "$address/api/t3" 2>/dev/null || true
+    stop
+    rm -f "$unit"
+    if [ -L "$HOME/.local/bin/relay" ]; then rm -f "$HOME/.local/bin/relay"; fi
+    rm -rf "${home:?}"
+    echo "Relay is gone. Your bots' files in ~/Relay and their threads in T3 Code are still there." ;;
+  *)
+    cat <<HELP
+relay            Open Relay
+relay update     Get the newest version
+relay stop       Stop it, also after the next login
+relay start      Start it again
+relay log        Show what went wrong
+relay uninstall  Remove it, with everything it saved
+$($mac && echo "relay app        Build the small Mac app again")
+Settings go in $settings, such as RELAY_PORT=4821. Then run: relay start
+HELP
+    ;;
+esac

@@ -29,3 +29,44 @@ jobs:
       - name: The Mac app builds
         if: runner.os == 'macOS'
         run: xcrun swiftc -O -swift-version 5 web/mac/Relay.swift -o /tmp/Relay
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RELAY_SOURCE: file:///tmp/relay.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - run: git archive --prefix=relay/ -o /tmp/relay.tar.gz HEAD
+      - name: A user session, so services can run
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Install
+        run: sh < install.sh
+      - name: It runs, and an update keeps what it saved
+        run: |
+          curl -fsS http://localhost:4820/api/state >/dev/null
+          echo mine > ~/.relay/data/keep
+          sh < install.sh
+          curl -fsS http://localhost:4820/api/state >/dev/null
+          grep mine ~/.relay/data/keep
+      - name: Stop and start
+        run: |
+          ~/.local/bin/relay stop
+          sleep 2
+          ! curl -fs http://localhost:4820/api/state >/dev/null
+          ~/.local/bin/relay start
+          curl -fsS http://localhost:4820/api/state >/dev/null
+      - name: Uninstall leaves nothing
+        run: |
+          ~/.local/bin/relay uninstall
+          sleep 2
+          test ! -e ~/.relay
+          test ! -e ~/.local/bin/relay
+          test ! -e ~/Library/LaunchAgents/app.relay.server.plist
+          test ! -e ~/.config/systemd/user/relay.service
+          ! curl -fs http://localhost:4820/api/state >/dev/null

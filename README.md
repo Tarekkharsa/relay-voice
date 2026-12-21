@@ -18,23 +18,35 @@ stay in T3 Code.
 
 ## Set it up
 
-You need Linux or a Mac with Apple silicon, [Node](https://nodejs.org) 24 or newer, [pnpm](https://pnpm.io/installation),
-and T3 Code running on the same computer. On Windows, use WSL. Relay and its speech models take about 2 GB.
-
 ```sh
-git clone https://github.com/Tarekkharsa/relay-voice.git
-cd relay-voice
-./setup.sh   # first time only
-pnpm start   # then open http://localhost:4820
+curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh | sh
 ```
+
+Run this on the computer where T3 Code runs. Relay opens when it is ready. From then on it runs in the background and
+starts when you log in, so there is no terminal to keep open. On a Mac with Apple's build tools you also get the
+[small app](#more-places-to-use-it).
+
+Then, once:
 
 1. Press **Connect T3 Code**. T3 Code opens, and a one-time code is copied for you.
 2. Paste the code and press **Approve**. Keep the level "Auto".
 3. Hold the microphone and say "What needs my attention?".
 
-The first start downloads the speech models. The widget shows how far it is.
+The speech models download in the background the first time. The widget shows how far they are.
 
-If Relay cannot find the `t3` command, or your T3 Code uses another port, see `src/Config.ts`.
+It works on Linux and on Macs with Apple silicon. On Windows, use WSL. You need nothing else: Relay brings its own copy of
+Node. With the speech models it takes about 2 GB, all in `~/.relay`.
+
+| Command | What it does |
+|---|---|
+| `relay` | Open Relay |
+| `relay update` | Get the newest version |
+| `relay stop`, `relay start` | Turn it off and on |
+| `relay log` | Show what went wrong |
+| `relay uninstall` | Remove everything |
+
+If Relay cannot find `codex` or `t3`, run `relay start` in a terminal where they work. If your T3 Code uses another port, put
+`RELAY_T3_URL=http://127.0.0.1:<port>` in `~/.relay/settings.env` and run `relay start`.
 
 ## Three ways to talk
 
@@ -64,17 +76,17 @@ Everybody runs their own Relay with their own accounts. There is no Relay accoun
 
 | What | How | Where the key is |
 |---|---|---|
-| Relay → T3 Code | T3 Code's own page for outside apps. Relay gets a key of its own, for 30 days. | `data/` on your computer, readable only by you |
+| Relay → T3 Code | T3 Code's own page for outside apps. Relay gets a key of its own, for 30 days. | `~/.relay/data` on your computer, readable only by you |
 | The bots' work | The sign-ins you already have in T3 Code | T3 Code. Relay never sees them. |
 | Live calls with ChatGPT | Your own Codex and its ChatGPT sign-in | Codex. Relay never sees it. |
-| Live calls with an API key | The key you paste in the settings | `data/` on your computer, readable only by you |
+| Live calls with an API key | The key you paste in the settings | `~/.relay/data` on your computer, readable only by you |
 | Your phone or laptop → Relay | Tailscale. Only devices signed in as you get in. | Nothing is saved |
 
 To keep your accounts safe:
 
 - Do not share one Relay, or one account, between people. Do not switch accounts to get around limits.
 - Relay uses only the OpenAI key you give it. It ignores any other key it could find on your computer.
-- Never share the `data` folder. Git ignores it.
+- Never share the `data` folder.
 - Do you want to sell or host something built on Relay? The rules are different then. Read
   [Anthropic's](https://code.claude.com/docs/en/legal-and-compliance) and
   [OpenAI's](https://developers.openai.com/siwc/token-sharing-open-source) first.
@@ -133,7 +145,7 @@ Other apps can read every action at `/openapi.json`. Settings are in `src/Config
 The bots work in `~/Relay`, one project in T3 Code. Each bot has one thread of its own there. It stays in T3 Code's
 **Snoozed** list and comes back only when it needs you, so your list shows just the threads you asked for.
 
-`pnpm check` checks the types. `pnpm test` runs the tests with stand-ins for Codex, OpenAI and T3 Code, so they need no account.
+To change Relay, clone this repository and run `./setup.sh`, then `pnpm start`. That needs Node 24 and pnpm. `pnpm check` checks the types. `pnpm test` runs the tests with stand-ins for Codex, OpenAI and T3 Code, so they need no account.
 
 ## Safety
 
