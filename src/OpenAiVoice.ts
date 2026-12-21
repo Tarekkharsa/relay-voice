@@ -84,6 +84,7 @@ export const make = Effect.gen(function*() {
   const save = Effect.fnUntraced(function*(typed: string) {
     const wanted = typed.trim()
     if (!/^sk-[\w-]{16,}$/.test(wanted)) return yield* new CallError({ message: "That is not an OpenAI API key. It starts with “sk-”." })
+    if (wanted.startsWith("sk-ant-")) return yield* new CallError({ message: "That is a Claude key. Claude has no live voice. Add the key in T3 Code instead: Settings → Providers → Claude → Environment → Variables, as ANTHROPIC_API_KEY." })
     if (wanted.startsWith("sk-admin-")) return yield* new CallError({ message: "That key can manage your whole organization. Make a normal project key for Relay." })
     // Looking up a model is free. A key made only for voice may not do that, so just a clear "no" counts.
     const { status } = yield* send(HttpClientRequest.get(`${config.openAiUrl}/models/${config.openAiModel}`), wanted)

@@ -16,7 +16,7 @@ const Store = await import("../src/Store.ts")
 const { T3, T3Error } = await import("../src/T3.ts")
 const { Team, layer, pickModel } = await import("../src/Team.ts")
 
-const able = (providerInstanceId: string, models: ReadonlyArray<string>, canRunChildTask = true) => ({ providerInstanceId, canRunChildTask, models: models.map((id) => ({ id })) })
+const able = (providerInstanceId: string, models: ReadonlyArray<string>, canRunChildTask = true, driverKind = providerInstanceId) => ({ providerInstanceId, driverKind, canRunChildTask, models: models.map((id) => ({ id })) })
 
 /** T3 Code, reduced to one project and its threads. The test decides when a run ends. */
 const fakeT3 = () => {
@@ -161,6 +161,8 @@ test("a bot works with whatever the user has in T3 Code", () => {
   const codex = able("codex", ["gpt-6.2-sol"])
   assert.equal(pick(codex, able("claudeAgent", ["claude-sonnet-5-5"])), "claudeAgent claude-sonnet-5-5")
   assert.equal(pick(able("claudeAgent", ["claude-sonnet-5-5"], false), codex), "codex gpt-6.2-sol") // Claude is not signed in
+  // A second Claude, with an API key, when the first one is off.
+  assert.equal(pick(codex, able("claudeAgent", ["claude-sonnet-5-5"], false), able("claude_key", ["claude-sonnet-5-5"], true, "claudeAgent")), "claude_key claude-sonnet-5-5")
   assert.equal(pick(able("claudeAgent", ["claude-6"])), "claudeAgent claude-6")
   assert.equal(pick(able("opencode", ["big-pickle"])), "opencode big-pickle")
   assert.equal(pick(able("codex", [], false)), "")

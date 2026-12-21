@@ -46,6 +46,8 @@ const Projects = Schema.Struct({ projects: Schema.Array(Schema.Struct({ id: Sche
 const Able = Schema.Struct({
   providers: Schema.Array(Schema.Struct({
     providerInstanceId: Schema.String,
+    /** What it runs. The user can have two of a kind, for example Claude with a subscription and with an API key. */
+    driverKind: Schema.optional(Schema.String),
     canRunChildTask: Schema.Boolean,
     omittedModels: Schema.optional(Schema.Number),
     models: Schema.Array(Schema.Struct({ id: Schema.String }))
@@ -56,10 +58,10 @@ type Model = { readonly instanceId: string; readonly model: string; readonly opt
 export const pickModel = (brain: Contact["brain"], { providers }: typeof Able.Type): Model | undefined => {
   const able = providers.filter((p) => p.canRunChildTask)
   for (const wanted of [config.desks[brain], config.desks[brain === "claude" ? "chatgpt" : "claude"]]) {
-    const provider = able.find((p) => p.providerInstanceId === wanted.instanceId)
+    const provider = able.find((p) => p.providerInstanceId === wanted.instanceId) ?? able.find((p) => p.driverKind === wanted.instanceId && p.models.length > 0)
     if (provider === undefined) continue
     const known = provider.models.length === 0 || (provider.omittedModels ?? 0) > 0 || provider.models.some((m) => m.id === wanted.model)
-    return known ? wanted : { instanceId: wanted.instanceId, model: provider.models[0]!.id }
+    return known ? { ...wanted, instanceId: provider.providerInstanceId } : { instanceId: provider.providerInstanceId, model: provider.models[0]!.id }
   }
   const other = able.find((p) => p.models.length > 0)
   return other === undefined ? undefined : { instanceId: other.providerInstanceId, model: other.models[0]!.id }

@@ -77,6 +77,18 @@ uses it. Check that it is the right one, for example not the one from work.
 project with a spending limit. A call that stays quiet for 15 minutes ends by itself. This way is new and has been tested
 only with a stand-in for OpenAI, so please [report](https://github.com/Tarekkharsa/relay-voice/issues) what you see.
 
+### Claude with an API key
+
+The bots can think with Claude on your own API key instead of a subscription. The key goes into T3 Code, so Relay never sees it:
+
+1. Make a key in the [Claude Console](https://platform.claude.com/settings/keys).
+2. In T3 Code, open **Settings → Providers → Claude → Environment → Variables**. Add `ANTHROPIC_API_KEY`, paste the key as the
+   value, and mark it **Sensitive**.
+
+Anthropic bills that key for what the bots do. Claude has no voice model in its API: it reads and writes text. So you always
+hear one of the three ways above, and with **Free** only Claude does the thinking. An Anthropic key does not work under
+**API key** in Relay's settings, because that one is for OpenAI's live voice.
+
 ## Sign-ins
 
 Everybody installs their own Relay, on their own computer, with their own accounts. There is no Relay account and no

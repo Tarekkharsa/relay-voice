@@ -118,7 +118,7 @@ test("an OpenAI key is checked, kept in its own private file, and used only when
     Effect.gen(function*() {
       const file = config.openAiKeyFile
       yield* calls.turnOff
-      for (const [key, why] of [["hello", /not an OpenAI API key/], ["sk-admin-0123456789abcdef", /whole organization/], ["sk-wrong-0123456789abcdef", /does not accept/], [undefined, /Add your OpenAI key/]] as const) {
+      for (const [key, why] of [["hello", /not an OpenAI API key/], ["sk-ant-0123456789abcdefgh", /T3 Code instead/], ["sk-admin-0123456789abcdef", /whole organization/], ["sk-wrong-0123456789abcdef", /does not accept/], [undefined, /Add your OpenAI key/]] as const) {
         const refused = yield* Effect.result(calls.turnOn("openai", key === undefined ? {} : { key }))
         assert.ok(Result.isFailure(refused) && why.test(refused.failure.message))
       }
