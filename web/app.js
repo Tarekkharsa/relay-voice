@@ -423,7 +423,7 @@ $("gear").onclick = () => state && show("settings")
 $("setup").querySelector("button").onclick = () => attempt(async () => {
   const { url, code } = await api("POST", "/api/t3", {})
   $("setup").replaceChildren(
-    code ? el("span", {}, "Your sign-in code is ", el("b", { textContent: code }), ". Paste it in T3 Code, then press Approve.")
+    code ? el("span", {}, "Your sign-in code is ", el("b", { textContent: code }), ". Paste it in T3 Code, choose Auto or Full access, then press Approve.")
       : el("span", {}, "T3 Code asks for a sign-in code. In T3 Code on this computer, choose Settings → Sharing & access → Create link, and copy the code."),
     openT3({ url, code }))
 })

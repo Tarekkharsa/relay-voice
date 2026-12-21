@@ -66,7 +66,8 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
       const url = yield* Effect.firstSuccessOf(
         addresses.map((address) => t3.signIn({ t3: address, relay: `${isHere(host) ? "http" : "https"}://${host}` }))
       ).pipe(Effect.mapError(refuse))
-      const code = yield* t3.code(access ?? "auto")
+      // The user picks the access on T3 Code's page. A code for less would make "Full access" fail there.
+      const code = yield* t3.code(access ?? "full-access")
       return { url, ...(code === undefined ? {} : { code }) }
     }),
     disconnect: () => t3.signOut,

@@ -70,13 +70,13 @@ try {
   }
   await withRelay(true, async () => {
     const { context, page } = await visit()
-    assert.equal(await page.innerText("#setup b"), "CODE")
+    assert.equal(await page.innerText("#setup b"), "FULL") // good for every access the user can choose
     const [consent] = await Promise.all([name === "panel" ? page : context.waitForEvent("page"), page.click("text=Copy code and open T3 Code")])
     await consent.click("input")
     await consent.keyboard.press("ControlOrMeta+V")
     const pasted = await consent.inputValue("input")
     console.log(`${name}: pasted "${pasted}"`)
-    assert.equal(pasted, "CODE")
+    assert.equal(pasted, "FULL")
     if (consent !== page) assert.ok(await page.isVisible("#setup b"), "the code must stay on the screen")
     await consent.click("text=Approve")
     await consent.waitForURL(`${relay}/**`)

@@ -37,7 +37,7 @@ starts with your computer, so there is no terminal to keep open. (Without system
 Then, once:
 
 1. Press **Connect**, then **Copy code and open T3 Code**.
-2. Paste the code in T3 Code and press **Approve**. The level is then "Auto".
+2. Paste the code in T3 Code, choose **Auto** or **Full access**, and press **Approve**.
 3. Hold the microphone and say "What needs my attention?".
 
 The speech models download the first time, which takes a few minutes. The widget shows how far they are.
@@ -117,7 +117,7 @@ call.
 
 ## Access
 
-Your bots start with "Auto". They then cannot write to threads that have full access, and cannot link computers. To change
+With "Auto", your bots cannot write to threads that have full access, and cannot link computers. To change
 it, open the settings and choose **Access → Full access**. T3 Code asks you once: paste the code, choose **Full access**
 there and approve. After that you can switch back and forth in the settings. A change counts from your next request.
 
@@ -144,7 +144,8 @@ Bots that run on Claude can also use the accounts you connected in Claude itself
 
 **Another computer:** install Relay on the computer you use. It needs T3 Code there, and nothing else. Do your projects live
 on a second computer? Link that one in T3 Code under **Settings → Environments → Linked environments**, and your bots work
-there too.
+there too. The link has its own access: choose **Full access** there as well if the bots should write to threads with full
+access on that computer. To change it later, press **Forget** and link again.
 
 **Your phone:** press the bot's face, then **Use on phone**, and scan the code. The phone needs Tailscale, signed in as you,
 and the computer with Relay must be awake.
