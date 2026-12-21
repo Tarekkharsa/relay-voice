@@ -6,7 +6,7 @@ set -eu
 
 main() {
   home="$HOME/.relay"
-  release=v0.3.0
+  release=v0.3.1
   source=${RELAY_SOURCE:-https://codeload.github.com/Tarekkharsa/relay-voice/tar.gz/refs/tags/$release}
   node=v24.24.0
   case "$(uname -s)-$(uname -m)" in
@@ -15,14 +15,21 @@ main() {
     Darwin-arm64)  kind=darwin-arm64 sum=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 ;;
     *) echo "Relay runs on Linux and on Macs with Apple silicon. On Windows, use WSL." >&2; exit 1 ;;
   esac
-  port=$(sed -n 's/^RELAY_PORT=//p' "$home/settings.env" 2>/dev/null | tail -1)
-  if [ ! -e "$home/started" ] && curl -fs -o /dev/null --max-time 2 "http://localhost:${port:-4820}/api/state"; then
-    echo "You already have Relay: http://localhost:${port:-4820}"
-    echo "It may run on another computer that T3 Code or ssh connects you to. One is enough, so nothing was installed."
-    exit 0
-  fi
   mkdir -p "$home/data" "$home/vendor"
   chmod 700 "$home" "$home/data"
+  if [ ! -e "$home/started" ]; then
+    # The usual port can be taken, also by a Relay on another computer that T3 Code or ssh connects to this one.
+    free() {
+      code=0
+      curl -s -o /dev/null --max-time 2 "http://localhost:$1/" || code=$?
+      [ "$code" = 7 ] # Nobody listens there.
+    }
+    port=$(sed -n 's/^RELAY_PORT=//p' "$home/settings.env" 2>/dev/null | tail -1)
+    port=${port:-4820}
+    first=$port
+    until free "$port"; do port=$((port + 1)); done
+    [ "$port" = "$first" ] || echo "RELAY_PORT=$port" >>"$home/settings.env"
+  fi
   work=$(mktemp -d "$home/new.XXXXXX")
   trap 'rm -rf "$work"' EXIT
 
@@ -81,6 +88,12 @@ main() {
   relay="$HOME/.local/bin/relay"
   mkdir -p "$HOME/.local/bin"
   if [ ! -e "$relay" ] || [ -L "$relay" ]; then ln -sfn "$home/app/bin/relay" "$relay"; else relay="$home/app/bin/relay"; fi
+  # A new Mac does not look in ~/.local/bin. Homebrew's folders work without a change to the user's settings.
+  case ":$before:" in *":$HOME/.local/bin:"*) ;; *)
+    for dir in /opt/homebrew/bin /usr/local/bin; do
+      case ":$before:" in *":$dir:"*) if [ -w "$dir" ] && { [ ! -e "$dir/relay" ] || [ -L "$dir/relay" ]; }; then ln -sfn "$home/app/bin/relay" "$dir/relay"; break; fi ;; esac
+    done ;;
+  esac
   PATH=$before
   if ! "$relay" start; then
     if [ -e "$home/app.old" ]; then
@@ -94,11 +107,11 @@ main() {
   rm -rf "$home/app.old" "$home/app.failed"
   # Without the first check, macOS opens a window that offers to install the build tools.
   if [ "$(uname -s)" = Darwin ] && xcode-select -p >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1 && [ "${CI:-}" = "" ]; then
-    "$relay" app || echo "The Mac app could not be built. The page in your browser does the same."
+    "$relay" app --if-changed || echo "The Mac app could not be built. The page in your browser does the same."
   else
     "$relay" open
   fi
-  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) relay_note=" (in $HOME/.local/bin)" ;; esac
+  command -v relay >/dev/null 2>&1 || relay_note=" (in $HOME/.local/bin)"
   echo
   echo "Relay is ready at $("$relay" address). It runs in the background, so you can close this window."
   echo "More: relay help${relay_note:-}"

@@ -40,7 +40,8 @@ stop() {
 start() {
   "$home/tools/node" --version >/dev/null 2>&1 || { echo "The Node that Relay used is gone. Run: relay update" >&2; exit 1; }
   if ! running && answers; then
-    echo "Another Relay already answers at $address, maybe one on another computer. One is enough." >&2
+    echo "Something else already answers at $address, maybe a Relay on another computer." >&2
+    echo "Stop that one, or give this one another port: put RELAY_PORT=4830 in $settings. Then run: relay start" >&2
     exit 1
   fi
   # Relay starts codex, t3 and tailscale, so the service needs the PATH of this terminal.
@@ -112,8 +113,11 @@ case ${1:-open} in
   start) start ;;
   stop) stop ;;
   log) tail -n 50 "$log" ;;
-  app) sh "$home/app/web/mac/install.sh" "$address" ;;
-  update) curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh | sh ;;
+  app) shift; sh "$home/app/web/mac/install.sh" "$address" "$@" ;;
+  update)
+    # First all of it, so a download that stops halfway is an error and not half an update.
+    script=$(curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh) || { echo "The newest version could not be downloaded." >&2; exit 1; }
+    printf '%s\n' "$script" | sh ;;
   uninstall)
     # Hands back Relay's key for T3 Code before the file with the key goes.
     # Only from this one: the address can also lead to a Relay on another computer.
@@ -128,7 +132,9 @@ case ${1:-open} in
       osascript -e 'tell application id "app.relay.pill" to quit' >/dev/null 2>&1 || true
       rm -rf "$app"
     fi
-    if [ -L "$HOME/.local/bin/relay" ]; then rm -f "$HOME/.local/bin/relay"; fi
+    for link in "$HOME/.local/bin/relay" /opt/homebrew/bin/relay /usr/local/bin/relay; do
+      case "$(readlink "$link" 2>/dev/null)" in "$home"/*) rm -f "$link" ;; esac
+    done
     rm -rf "${home:?}"
     echo "Relay is gone. Your bots' files in ~/Relay and their threads in T3 Code are still there." ;;
   *)

@@ -142,19 +142,16 @@ Bots that run on Claude can also use the accounts you connected in Claude itself
 
 ## More places to use it
 
-**Your phone or laptop:** press the bot's face, then **Use on phone**, and scan the code. The device needs Tailscale,
-signed in as you.
+**Another computer:** install Relay on the computer you use. It needs T3 Code there, and nothing else. Do your projects live
+on a second computer? Link that one in T3 Code under **Settings → Environments → Linked environments**, and your bots work
+there too.
 
-**A Mac app:** the pill floats above every app and has an icon in the menu bar. In Terminal on the Mac, with the address
-that **Use on phone** shows, or `http://localhost:4820` when Relay runs on that Mac:
+**Your phone:** press the bot's face, then **Use on phone**, and scan the code. The phone needs Tailscale, signed in as you,
+and the computer with Relay must be awake.
 
-```sh
-curl -fsSL https://<address>/mac/install.sh | sh -s https://<address>
-```
-
-It builds the app on your Mac from one Swift file, `web/mac/Relay.swift`, with Apple's free build tools. The app uses the
-Safari engine of macOS, so it is smaller than 1 MB. Run the line again to update. Control-Option-R calls or hangs up from
-anywhere.
+**The Mac app:** on a Mac with Apple's free build tools (`xcode-select --install`), the installer also builds a small app from
+one Swift file, `web/mac/Relay.swift`. Its pill floats above every app and has an icon in the menu bar. Control-Option-R calls
+or hangs up from anywhere. It uses the Safari engine of macOS, so it is smaller than 1 MB. `relay app` builds it again.
 
 **A Call button inside T3 Code:** under Settings → Tools, add an MCP server named `relay` with the address
 `http://127.0.0.1:4820/mcp`. Then say "call Atlas about this" in any new thread. The bot already knows what the thread is

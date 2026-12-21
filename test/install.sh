@@ -12,15 +12,18 @@ install() { sh < "$here/install.sh"; }
 works() { curl -fs http://localhost:4820/api/state >/dev/null; }
 not() { if "$@"; then echo "This should not work: $*"; exit 1; fi; }
 
-echo "::group::It leaves another Relay alone"
+echo "::group::When its port is taken, it uses the next one"
 mkdir -p "$work/other/api" && echo '{}' > "$work/other/api/state"
 python3 -m http.server 4820 --directory "$work/other" >"$work/other.log" 2>&1 & other=$!
 for _ in $(seq 30); do works && break; sleep 1; done
 works || { cat "$work/other.log"; exit 1; }
-install 2>&1 | tee "$work/said"
-grep "already have Relay" "$work/said"
+install
+curl -fs http://localhost:4821/api/state | grep contacts >/dev/null
+install
+test "$(cat ~/.relay/settings.env)" = RELAY_PORT=4821
+$relay uninstall
+works
 kill $other
-not test -e ~/.relay
 echo "::endgroup::"
 
 echo "::group::Install"

@@ -19,13 +19,21 @@ install() {
     exit 1
   }
 
+  app="$HOME/Applications/Relay.app"
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   new="$work/Relay.app"
   mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
+  source="$new/Contents/Resources/Relay.swift"
+  curl -fsS "$address/mac/Relay.swift" -o "$source"
+  # A new build can make macOS ask for the microphone again.
+  if [ "${2:-}" = --if-changed ] && cmp -s "$source" "$app/Contents/Resources/Relay.swift" && [ "$(defaults read "$app/Contents/Info" RelayAddress 2>/dev/null)" = "$address" ]; then
+    echo "The Mac app is up to date."
+    open "$app"
+    exit 0
+  fi
   echo "Building Relay…"
-  curl -fsS "$address/mac/Relay.swift" -o "$work/Relay.swift"
-  xcrun swiftc -O -swift-version 5 "$work/Relay.swift" -o "$new/Contents/MacOS/Relay"
+  xcrun swiftc -O -swift-version 5 "$source" -o "$new/Contents/MacOS/Relay"
   curl -fsS "$address/icon-512.png" -o "$work/icon.png" && sips -s format icns "$work/icon.png" --out "$new/Contents/Resources/Relay.icns" >/dev/null 2>&1 || true
   cat >"$new/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -50,10 +58,10 @@ PLIST
   osascript -e 'if application id "app.relay.pill" is running then tell application id "app.relay.pill" to quit' >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -xq Relay || break; sleep 0.3; done
   mkdir -p "$HOME/Applications"
-  rm -rf "$HOME/Applications/Relay.app"
-  mv "$new" "$HOME/Applications/Relay.app"
-  open "$HOME/Applications/Relay.app"
-  echo "Relay is running ($(du -sh "$HOME/Applications/Relay.app" | cut -f1 | tr -d ' ')). Look for the pill at the top right and the phone in the menu bar."
+  rm -rf "$app"
+  mv "$new" "$app"
+  open "$app"
+  echo "Relay is running ($(du -sh "$app" | cut -f1 | tr -d ' ')). Look for the pill at the top right and the phone in the menu bar."
 }
 
 install "$@"
