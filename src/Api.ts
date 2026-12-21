@@ -22,7 +22,12 @@ export const Snapshot = Schema.Struct({
   key: Schema.optionalKey(Schema.String),
   ears: Status,
   voice: Status,
-  t3: Schema.Struct({ ...Status.fields, access: Access })
+  t3: Schema.Struct({
+    ...Status.fields,
+    access: Access,
+    /** The Mac app opened the browser to go on there with a sign-in. The page that loads next does it. */
+    goOn: Schema.optionalKey(Schema.Struct({ access: Schema.optionalKey(Access) }))
+  })
 })
 
 const id = { id: Schema.String }
@@ -42,10 +47,11 @@ export class Api extends HttpApi.make("relay").add(
     /**
      * Relay's own sign-in to T3 Code: its page, where the user decides, and a code to paste there. With `access`, this
      * changes what the bots may do. No page in the answer means it is done, because T3 Code allowed that much before.
+     * The Mac app has no real browser, so it asks with `inBrowser`: `browser` in the answer means "open Relay there".
      */
     HttpApiEndpoint.post("connect", "/api/t3", {
-      payload: Schema.Struct({ access: Schema.optionalKey(Access) }),
-      success: Schema.Struct({ url: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String) }),
+      payload: Schema.Struct({ access: Schema.optionalKey(Access), inBrowser: Schema.optionalKey(Schema.Boolean) }),
+      success: Schema.Struct({ browser: Schema.optionalKey(Schema.Boolean), url: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String) }),
       error: refused
     }),
     HttpApiEndpoint.delete("disconnect", "/api/t3"),

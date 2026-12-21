@@ -12,6 +12,7 @@ import { dirname, join } from "node:path"
 const root = join(import.meta.dirname, "..")
 const port = 4877, relay = `http://localhost:${port}`
 
+let level = "auto" // what the user approves on T3 Code's page
 // Stands in for T3 Code: its sign-in page, and just enough of its tools.
 const t3 = createServer(async (request, response) => {
   let text = ""
@@ -20,12 +21,13 @@ const t3 = createServer(async (request, response) => {
   const reply = (value, headers = {}) => response.writeHead(200, { "content-type": "application/json", ...headers }).end(JSON.stringify(value))
   if (pathname === "/oauth/mcp/register") return reply({ client_id: "relay-1" })
   if (pathname === "/oauth/mcp/token") return reply({ access_token: "secret", token_type: "Bearer", expires_in: 100 })
+  if (pathname.startsWith("/oauth/") && pathname.endsWith("/revoke")) return reply({})
   if (pathname === "/oauth/mcp/authorize") {
     const back = `${searchParams.get("redirect_uri")}?code=good&state=${searchParams.get("state")}`
     return response.writeHead(200, { "content-type": "text/html" }).end(`<input autofocus><button onclick="location.replace(${JSON.stringify(back).replaceAll('"', "'")})">Approve</button>`)
   }
   const { id, method } = JSON.parse(text || "{}")
-  return method === "initialize" ? reply({ jsonrpc: "2.0", id, result: {} }, { "mcp-session-id": "s" }) : reply({ jsonrpc: "2.0", id, result: { structuredContent: { runtimeMode: "auto", threads: [], projects: [] } } })
+  return method === "initialize" ? reply({ jsonrpc: "2.0", id, result: {} }, { "mcp-session-id": "s" }) : reply({ jsonrpc: "2.0", id, result: { structuredContent: { runtimeMode: level, threads: [], projects: [] } } })
 })
 await new Promise((ready) => t3.listen(0, "127.0.0.1", ready))
 
@@ -43,6 +45,7 @@ const withRelay = async (hasApp, use) => {
     env: { HOME: home, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, RELAY_PORT: port, RELAY_FILE: join(home, "relay.json"), RELAY_HOME: join(home, "Relay"), RELAY_T3_URL: `http://127.0.0.1:${t3.address().port}`, RELAY_TAILSCALE: "/bin/false" }
   })
   const ended = new Promise((done) => server.on("exit", done))
+  process.once("exit", () => server.kill()) // also when the test itself breaks
   try {
     for (let i = 0; !(await fetch(`${relay}/api/state`).then((r) => r.ok, () => false)); i++) {
       assert.ok(i < 60, "Relay did not start")
@@ -59,13 +62,18 @@ const name = process.argv[2] ?? "webkit"
 const { chromium, webkit } = await import(process.env.PLAYWRIGHT ?? "playwright")
 const browser = await (name === "webkit" ? webkit.launch() : chromium.launch({ channel: name === "chrome" ? "chrome" : undefined }))
 try {
-  const visit = async () => {
+  const t3Now = async () => (await (await fetch(`${relay}/api/state`)).json()).t3
+  const visit = async (asPill = false) => {
     const context = await browser.newContext(name !== "webkit" ? { permissions: ["clipboard-read", "clipboard-write"] } : {})
     context.setDefaultTimeout(10_000)
     const page = await context.newPage()
     page.on("pageerror", (error) => { throw error })
+    if (asPill) {
+      await page.exposeFunction("toMacApp", async (said) => { if (said.browser) await (await context.newPage()).goto(relay) })
+      await page.addInitScript(() => { (window.webkit ??= {}).messageHandlers = { relay: { postMessage: (said) => window.toMacApp(said) } } })
+    }
     await page.goto(relay)
-    await page.click("text=Connect")
+    if (!asPill) await page.click("text=Connect")
     return { context, page }
   }
   await withRelay(true, async () => {
@@ -82,8 +90,56 @@ try {
     await consent.waitForURL(`${relay}/**`)
     await page.waitForSelector("#setup", { state: "hidden" })
     await consent.waitForSelector("#setup", { state: "hidden" })
-    assert.equal((await (await fetch(`${relay}/api/state`)).json()).t3.state, "ready")
+    assert.equal((await t3Now()).state, "ready")
+    if (consent !== page) await consent.close()
+    // The same page can connect again, with a new code.
+    page.on("dialog", (dialog) => dialog.accept())
+    if (!(await page.isVisible("text=Disconnect T3 Code"))) await page.click("#gear")
+    await page.click("text=Disconnect T3 Code")
+    await page.click("#setup >> text=Connect")
+    await page.waitForSelector("#setup b")
   })
+  // The Mac app's window cannot show T3 Code's page. It opens Relay in the browser, which goes on by itself.
+  if (name !== "panel") await withRelay(true, async () => {
+    const { context, page: pill } = await visit(true)
+    const approve = async (tab, chosen) => {
+      const [consent] = await Promise.all([context.waitForEvent("page"), tab.click("text=Copy code and open T3 Code")])
+      level = chosen
+      await consent.click("text=Approve")
+      await consent.waitForURL(`${relay}/**`)
+      await consent.waitForSelector(`#notice.good >> text=${chosen === "auto" ? "Auto" : "Full access"}`)
+      await consent.close()
+    }
+    const goOn = async (choose) => {
+      const [tab] = await Promise.all([context.waitForEvent("page"), choose()])
+      await tab.waitForSelector("b:text-is('FULL'):visible")
+      return tab
+    }
+    await pill.click("#gear")
+    const tab = await goOn(() => pill.click("text=Connect T3 Code"))
+    await approve(tab, "auto")
+    await pill.waitForSelector("text=Disconnect T3 Code")
+    await tab.close()
+    const again = await goOn(() => pill.selectOption("label:has-text('Access') select", "full-access"))
+    assert.equal(await pill.inputValue("label:has-text('Access') select"), "auto", "not before T3 Code allows it")
+    await approve(again, "full-access")
+    for (const page of [pill, again]) {
+      await page.waitForSelector("b:text-is('FULL')", { state: "detached" }) // a used code must not stay on the screen
+      await page.waitForSelector("text=With full access, your bots can")
+      assert.equal(await page.inputValue("label:has-text('Access') select"), "full-access")
+    }
+    assert.equal((await t3Now()).access, "full-access")
+    // Less, and back again: T3 Code allowed it before, so nothing opens.
+    for (const wanted of ["auto", "full-access"]) {
+      await pill.selectOption("label:has-text('Access') select", wanted)
+      for (let i = 0; (await t3Now()).access !== wanted; i++) {
+        assert.ok(i < 20, `access did not become ${wanted}`)
+        await new Promise((later) => setTimeout(later, 100))
+      }
+    }
+    assert.equal(context.pages().length, 2)
+  })
+  level = "auto"
   await withRelay(false, async () => {
     const { page } = await visit()
     await page.waitForSelector("text=Create link")

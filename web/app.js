@@ -94,7 +94,7 @@ if (small) document.documentElement.className = "floating small"
 let panel = inT3 || small ? null : "bots"
 const show = (wanted) => {
   looking = null
-  pass = null
+  if (state.t3.state === "ready") pass = null
   panel = panel === wanted ? null : wanted
   if ($("notice").classList.contains("good")) say("")
   render()
@@ -125,6 +125,10 @@ const render = () => {
   $("mic").classList.toggle("muted", phone?.muted ?? false)
   $("mic").title = !phone ? "Hold to talk" : phone.muted ? "Unmute" : "Mute"
   $("mic").setAttribute("aria-label", $("mic").title)
+  draw("setup", [!works && pass], () => !works && pass
+    ? [pass.code ? el("span", {}, "Your sign-in code is ", el("b", { textContent: pass.code }), ". Paste it in T3 Code, choose Auto or Full access, then press Approve.")
+      : el("span", { textContent: "T3 Code asks for a sign-in code. In T3 Code on this computer, choose Settings → Sharing & access → Create link, and copy the code." }), openT3(pass)]
+    : [el("span", { textContent: "Your bots work in T3 Code" }), el("button", { type: "button", className: "main", textContent: "Connect", onclick: () => connect() })])
   $("setup").hidden = works || phone !== null || floating !== null
   $("panel").hidden = panel === null
   for (const [button, name] of [["who", "bots"], ["chat", "said"], ["gear", "settings"]]) $(button).setAttribute("aria-expanded", String(panel === name))
@@ -194,28 +198,29 @@ const openT3 = ({ url, code }) =>
       code = undefined // The next click only opens the page.
       say("Copy the code above yourself first. Then press the button again.")
     } })
-/** T3 Code's page and the code to paste there, while the user gives the bots more access. */
+/** T3 Code's page and the code to paste there, while the user connects or gives the bots more access. */
 let pass = null
-const allow = (access) => attempt(async () => {
+const connect = (access) => attempt(async () => {
   say("")
-  const { url, code } = await api("POST", "/api/t3", { access })
+  const { browser, url, code } = await api("POST", "/api/t3", { ...(access ? { access } : {}), ...(app ? { inBrowser: true } : {}) })
   pass = url ? { url, code } : null
+  if (!browser) return
+  app.postMessage({ browser: true }) // T3 Code's page belongs in the real browser. Relay's page there goes on by itself.
+  say("Go on in your browser.", true)
 })
 const levels = { "approval-required": "Ask first", "auto-accept-edits": "Edit files", auto: "Auto", "full-access": "Full access" }
 const access = () => {
   const now = pass ? "full-access" : state.t3.access
-  const choice = el("select", { onchange: () => { pass = null; allow(choice.value) } },
+  const choice = el("select", { onchange: async () => { pass = null; await connect(choice.value); choice.value = pass ? "full-access" : state.t3.access } },
     ...Object.entries(levels).filter(([id]) => id === now || id === "auto" || id === "full-access").map(([value, textContent]) => el("option", { value, textContent })))
   choice.value = now
   return [
     el("label", { className: "row" }, el("span", { textContent: "Access" }), choice),
     now === "full-access" ? note("With full access, your bots can write to and stop every thread, link computers, and run commands without asking. They also read web pages, so choose it only if you accept that risk.")
       : note("Your bots cannot write to threads that have full access."),
-    ...(!pass ? [] : app
-      ? [note("T3 Code has to allow this once. Do it in the browser, in these same settings."), el("button", { type: "button", className: "main", textContent: "Open in the browser", onclick: () => app.postMessage({ browser: true }) })]
-      : [
-        note("T3 Code has to allow this once. Paste this code there: ", el("b", { textContent: pass.code ?? "" }), ", choose ", el("b", { textContent: "Full access" }), ", then press Approve."),
-        openT3(pass)])
+    ...(!pass ? [] : [
+      note("T3 Code has to allow this once. Paste this code there: ", el("b", { textContent: pass.code ?? "" }), ", choose ", el("b", { textContent: "Full access" }), ", then press Approve."),
+      openT3(pass)])
   ]
 }
 /** OpenAI's page and the code to type there, while the user signs in for the ChatGPT way. */
@@ -287,7 +292,7 @@ const settings = (who, works, now) => {
     el("div", { className: "tabs", attrs: { role: "group", "aria-label": "How you talk" } }, ...Object.entries(ways).map(([id, { label }]) =>
       el("button", { type: "button", textContent: label, onclick: () => pick(id), attrs: { "aria-pressed": String(id === now) } }))),
     ...(now === way && way !== "local" && ready === "failed" ? [note(`${state.calls.text}.`)] : []),
-    floating && $("notice").textContent ? el("small", { className: "bad", textContent: $("notice").textContent }) : null, // The pill is too narrow for it.
+    floating && $("notice").textContent ? el("small", { className: $("notice").classList.contains("good") ? "good" : "bad", textContent: $("notice").textContent }) : null, // The pill is too narrow for it.
     ...ways[now].build(on),
     el("hr"),
     live && way === "chatgpt" ? null : el("label", { className: "row" }, el("span", { textContent: "Voice" }), voice),
@@ -295,7 +300,7 @@ const settings = (who, works, now) => {
     el("hr"),
     ...(works ? access() : []),
     el("div", { className: "row ends" },
-      works ? link("Disconnect T3 Code", () => confirm("Disconnect T3 Code? Your bots keep their threads but can only talk.") && attempt(() => api("DELETE", "/api/t3"))) : app ? link("Connect T3 Code", () => app.postMessage({ browser: true })) : null,
+      works ? link("Disconnect T3 Code", () => confirm("Disconnect T3 Code? Your bots keep their threads but can only talk.") && attempt(() => api("DELETE", "/api/t3"))) : app ? link("Connect T3 Code", () => connect()) : null,
       ["atlas", "kit"].includes(who.id) ? null : link(`Remove ${who.name}`, () => confirm(`Remove ${who.name}? The thread moves to Settled in T3 Code.`) && attempt(() => api("DELETE", `/api/contacts/${who.id}`))))
   ]
 }
@@ -310,7 +315,13 @@ const drawWave = (loud, bot) => {
 
 const refresh = async () => {
   try {
+    const before = state?.t3
     state = await api("GET", "/api/state")
+    // The user approved it on T3 Code's page, which was another tab or another browser.
+    if (before && (before.state !== state.t3.state || before.access !== state.t3.access)) {
+      pass = null
+      if ($("notice").classList.contains("good")) say("")
+    }
     if (inT3) await findPill()
     if ($("notice").dataset.offline) {
       delete $("notice").dataset.offline
@@ -419,15 +430,6 @@ try { navigator.mediaSession.setActionHandler("enterpictureinpicture", () => { i
 $("who").onclick = () => state && show("bots")
 $("chat").onclick = () => state && show("said")
 $("gear").onclick = () => state && show("settings")
-/** T3 Code asks for a one-time code. Relay makes it, so the user only pastes it and approves. */
-$("setup").querySelector("button").onclick = () => attempt(async () => {
-  const { url, code } = await api("POST", "/api/t3", {})
-  $("setup").replaceChildren(
-    code ? el("span", {}, "Your sign-in code is ", el("b", { textContent: code }), ". Paste it in T3 Code, choose Auto or Full access, then press Approve.")
-      : el("span", {}, "T3 Code asks for a sign-in code. In T3 Code on this computer, choose Settings → Sharing & access → Create link, and copy the code."),
-    openT3({ url, code }))
-})
-
 // ------------------------------------------------------------------------------------------- sound
 let audio
 const speaker = () => (audio ??= new AudioContext())
@@ -686,7 +688,7 @@ addEventListener("blur", () => holding && release())
 await refresh()
 const asked = new URLSearchParams(location.search)
 if (asked.size) history.replaceState(null, "", "/") // so a reload does not call again
-if (asked.has("t3")) say("T3 Code is connected. Your bots can work now.", true)
+if (asked.has("t3")) say(`T3 Code is connected. What your bots may do: ${levels[state?.t3.access] ?? "Auto"}.`, true)
 if (asked.has("problem")) say(asked.get("problem"))
 if (state && asked.has("call") && state.contacts.some((c) => c.id === asked.get("call"))) {
   current = asked.get("call")
@@ -698,5 +700,9 @@ if (state && asked.has("call") && state.contacts.some((c) => c.id === asked.get(
   if (!(await popOut(from, wanted)) && wanted) dial(from)
 } else if (state && inT3 && localStorage.getItem("relay.pill")) popOut(undefined, false)
 if (state && asks) obey(asks)
+if (state?.t3.goOn && !app && !inT3) {
+  if (state.t3.state === "ready") panel = "settings"
+  await connect(state.t3.goOn.access)
+}
 const keepUp = async () => { await refresh(); setTimeout(keepUp, state && Object.keys(state.busy).length ? 1200 : 3000) }
 setTimeout(keepUp, 3000)

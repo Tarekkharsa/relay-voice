@@ -1,6 +1,6 @@
 /** Thin HTTP edge: decode, call Relay, encode. Listens on this computer only; `Door` decides who may come in. */
 import { NodeHttpServer } from "@effect/platform-node"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Clock, Effect, Layer, Ref, Schema, Stream } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { createServer, type IncomingMessage } from "node:http"
@@ -10,7 +10,7 @@ import { Api, Refused } from "./Api.ts"
 import { Away } from "./Away.ts"
 import { Calls } from "./Calls.ts"
 import { config } from "./Config.ts"
-import { CallEvent, TurnEvent } from "./Domain.ts"
+import { type Access, CallEvent, TurnEvent } from "./Domain.ts"
 import { Door } from "./Door.ts"
 import { Ears } from "./Ears.ts"
 import { peerOf } from "./Peer.ts"
@@ -31,11 +31,13 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
   const calls = yield* Calls
   const t3 = yield* T3
   const away = yield* Away
+  const goOn = yield* Ref.make<{ readonly access?: Access; readonly until: number } | undefined>(undefined)
   return handlers.handleAll({
     snapshot: () =>
       Effect.gen(function*() {
         const { contacts, messages } = yield* relay.saved
         const key = yield* calls.key
+        const next = yield* Ref.get(goOn)
         return {
           contacts,
           latest: Object.fromEntries(messages.map((m) => [m.contactId, m])),
@@ -46,14 +48,23 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
           calls: yield* calls.status,
           ...(key === undefined ? {} : { key }),
           busy: yield* relay.busy,
-          t3: { ...(yield* t3.status), access: yield* t3.access }
+          t3: {
+            ...(yield* t3.status),
+            access: yield* t3.access,
+            ...(next === undefined || next.until < (yield* Clock.currentTimeMillis) ? {} : { goOn: next.access === undefined ? {} : { access: next.access } })
+          }
         }
       }),
     change: ({ params, payload }) => relay.change(params.id, payload).pipe(Effect.mapError(refuse)),
     remove: ({ params }) => relay.remove(params.id).pipe(Effect.mapError(refuse)),
     stop: ({ params }) => relay.stop(params.id).pipe(Effect.mapError(refuse)),
-    connect: Effect.fn(function*({ payload: { access }, request }) {
+    connect: Effect.fn(function*({ payload: { access, inBrowser }, request }) {
+      yield* Ref.set(goOn, undefined)
       if (access !== undefined && (yield* t3.status).state === "ready" && (yield* t3.allow(access).pipe(Effect.mapError(refuse)))) return {}
+      if (inBrowser === true) {
+        yield* Ref.set(goOn, { ...(access === undefined ? {} : { access }), until: (yield* Clock.currentTimeMillis) + 60_000 })
+        return { browser: true }
+      }
       // T3 sends the browser back to where it is now. "localhost" does not prove the browser is on this computer:
       // T3 Code and ssh can forward the port to a laptop, which may run a T3 Code of its own. So the address that
       // means this computer everywhere comes first.
