@@ -13,11 +13,11 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -39,8 +39,8 @@ jobs:
     env:
       RELAY_SOURCE: file:///tmp/relay.tar.gz
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - run: git archive --prefix=relay/ -o /tmp/relay.tar.gz HEAD
@@ -77,14 +77,14 @@ jobs:
           mkdir /tmp/bad && tar xzf /tmp/relay.tar.gz -C /tmp/bad
           echo 'throw new Error("broken")' > /tmp/bad/relay/src/main.ts
           tar czf /tmp/bad.tar.gz -C /tmp/bad relay
-          ! RELAY_SOURCE=file:///tmp/bad.tar.gz sh < install.sh
+          if RELAY_SOURCE=file:///tmp/bad.tar.gz sh < install.sh; then exit 1; fi
           curl -fsS http://localhost:4820/api/state >/dev/null
-          ! grep broken ~/.relay/app/src/main.ts
+          if grep broken ~/.relay/app/src/main.ts; then exit 1; fi
       - name: Stop and start
         run: |
           ~/.local/bin/relay stop
           sleep 2
-          ! curl -fs http://localhost:4820/api/state >/dev/null
+          if curl -fs http://localhost:4820/api/state >/dev/null; then exit 1; fi
           ~/.local/bin/relay start
           curl -fsS http://localhost:4820/api/state >/dev/null
       - name: Uninstall leaves nothing
@@ -95,13 +95,13 @@ jobs:
           test ! -e ~/.local/bin/relay
           test ! -e ~/Library/LaunchAgents/app.relay.server.plist
           test ! -e ~/.config/systemd/user/relay.service
-          ! curl -fs http://localhost:4820/api/state >/dev/null
+          if curl -fs http://localhost:4820/api/state >/dev/null; then exit 1; fi
   no-systemd:
     runs-on: ubuntu-latest
     env:
       RELAY_SOURCE: file:///tmp/relay.tar.gz
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: git archive --prefix=relay/ -o /tmp/relay.tar.gz HEAD
       - name: Install, update, stop, start and uninstall
         run: |
