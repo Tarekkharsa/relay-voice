@@ -14,9 +14,10 @@ not() { if "$@"; then echo "This should not work: $*"; exit 1; fi; }
 
 echo "::group::It leaves another Relay alone"
 mkdir -p "$work/other/api" && echo '{}' > "$work/other/api/state"
-python3 -m http.server 4820 --directory "$work/other" >/dev/null 2>&1 & other=$!
-sleep 2
-install > "$work/said" 2>&1 || true
+python3 -m http.server 4820 --directory "$work/other" >"$work/other.log" 2>&1 & other=$!
+for _ in $(seq 30); do works && break; sleep 1; done
+works || { cat "$work/other.log"; exit 1; }
+install 2>&1 | tee "$work/said"
 grep "already have Relay" "$work/said"
 kill $other
 not test -e ~/.relay
