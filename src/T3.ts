@@ -251,7 +251,7 @@ const make = Effect.gen(function*() {
       Effect.timeout("10 seconds"),
       Effect.flatMap(Schema.decodeEffect(Code)),
       Effect.map(({ credential }) => credential),
-      Effect.orElseSucceed(() => undefined)
+      Effect.catch((error) => Effect.as(Effect.logWarning(`${config.t3} made no sign-in code: ${String(error).slice(0, 300)}`), undefined))
     ),
     signedIn,
     signOut,

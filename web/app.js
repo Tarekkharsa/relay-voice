@@ -179,12 +179,19 @@ const link = (textContent, onclick) => el("button", { type: "button", className:
 const note = (...words) => el("small", {}, ...words)
 /** The way of talking the user is looking at. It counts only once it is turned on. */
 let looking = null
+/**
+ * The way to T3 Code's page, for a user who needs a code there. Only the click itself may copy in Safari. The page opens
+ * next to this one, so the code stays readable.
+ */
+const openT3 = ({ url, code }) =>
+  el("a", { className: "main", href: url, target: inT3 ? "" : "_blank", textContent: code ? "Copy code and open T3 Code" : "Open T3 Code",
+    onclick: () => { if (code) navigator.clipboard?.writeText(code).catch(() => {}) } })
 /** T3 Code's page and the code to paste there, while the user gives the bots more access. */
 let pass = null
 const allow = (access) => attempt(async () => {
   say("")
   const { url, code } = await api("POST", "/api/t3", { access })
-  pass = url ? { url, code, copied: !app && code ? await navigator.clipboard.writeText(code).then(() => true, () => false) : false } : null
+  pass = url ? { url, code } : null
 })
 const levels = { "approval-required": "Ask first", "auto-accept-edits": "Edit files", auto: "Auto", "full-access": "Full access" }
 const access = () => {
@@ -199,8 +206,8 @@ const access = () => {
     ...(!pass ? [] : app
       ? [note("T3 Code has to allow this once. Do it in the browser, in these same settings."), el("button", { type: "button", className: "main", textContent: "Open in the browser", onclick: () => app.postMessage({ browser: true }) })]
       : [
-        note(...(pass.copied ? ["T3 Code has to allow this once. The code is copied: paste it there"] : ["T3 Code has to allow this once. Type this code there: ", el("b", { textContent: pass.code ?? "" })]), ", choose ", el("b", { textContent: "Full access" }), ", then press Approve."),
-        el("a", { className: "main", href: pass.url, textContent: "Open T3 Code" })])
+        note("T3 Code has to allow this once. Paste this code there: ", el("b", { textContent: pass.code ?? "" }), ", choose ", el("b", { textContent: "Full access" }), ", then press Approve."),
+        openT3(pass)])
   ]
 }
 /** OpenAI's page and the code to type there, while the user signs in for the ChatGPT way. */
@@ -404,18 +411,13 @@ try { navigator.mediaSession.setActionHandler("enterpictureinpicture", () => { i
 $("who").onclick = () => state && show("bots")
 $("chat").onclick = () => state && show("said")
 $("gear").onclick = () => state && show("settings")
-/** T3 Code asks for a one-time code. Relay makes it and copies it, so the user only pastes it and approves. */
+/** T3 Code asks for a one-time code. Relay makes it, so the user only pastes it and approves. */
 $("setup").querySelector("button").onclick = () => attempt(async () => {
   const { url, code } = await api("POST", "/api/t3", {})
-  if (!code) {
-    return $("setup").replaceChildren(
-      el("span", {}, "T3 Code asks for a sign-in code. In T3 Code on this computer, choose Settings → Sharing & access → Create link, and copy the code."),
-      el("a", { className: "main", href: url, textContent: "Open T3 Code" }))
-  }
-  const copied = await navigator.clipboard.writeText(code).then(() => true, () => false)
   $("setup").replaceChildren(
-    el("span", {}, copied ? "Code copied. In T3 Code, paste it, then press Approve." : "In T3 Code, type this code, then press Approve:", copied ? null : el("b", { textContent: ` ${code}` })),
-    el("a", { className: "main", href: url, textContent: "Open T3 Code" }))
+    code ? el("span", {}, "Your sign-in code is ", el("b", { textContent: code }), ". Paste it in T3 Code, then press Approve.")
+      : el("span", {}, "T3 Code asks for a sign-in code. In T3 Code on this computer, choose Settings → Sharing & access → Create link, and copy the code."),
+    openT3({ url, code }))
 })
 
 // ------------------------------------------------------------------------------------------- sound

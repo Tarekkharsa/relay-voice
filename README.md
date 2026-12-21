@@ -36,7 +36,7 @@ starts with your computer, so there is no terminal to keep open. (Without system
 
 Then, once:
 
-1. Press **Connect**, then **Open T3 Code**. A one-time code is already copied for you.
+1. Press **Connect**, then **Copy code and open T3 Code**.
 2. Paste the code in T3 Code and press **Approve**. The level is then "Auto".
 3. Hold the microphone and say "What needs my attention?".
 
