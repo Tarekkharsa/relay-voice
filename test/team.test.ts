@@ -1,0 +1,126 @@
+import { NodeServices } from "@effect/platform-node"
+import { Effect, Fiber, Layer, Schema, Scope } from "effect"
+import assert from "node:assert/strict"
+import { existsSync, mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+
+const dir = mkdtempSync(join(tmpdir(), "relay-team-"))
+process.env.RELAY_FILE = join(dir, "relay.json")
+process.env.RELAY_DESK_SECONDS = "0.1"
+process.env.RELAY_HOME = join(dir, "Relay")
+process.env.RELAY_T3 = join(import.meta.dirname, "fake-t3.mjs")
+const Store = await import("../src/Store.ts")
+const { T3, T3Error } = await import("../src/T3.ts")
+const { Team, layer } = await import("../src/Team.ts")
+
+/** T3 Code, reduced to one project and its threads. The test decides when a run ends. */
+const fakeT3 = () => {
+  const threads = new Map<string, { runs: Array<{ id: string; status: string; text: string }> }>()
+  const calls: Array<{ name: string; args: any }> = []
+  let gone = false
+  const run = (threadId: string) => {
+    const { runs } = threads.get(threadId)!
+    const last = runs.at(-1)
+    if (last?.status === "running") return last.id
+    runs.push({ id: `${threadId}-${runs.length + 1}`, status: "running", text: "" })
+    return runs.at(-1)!.id
+  }
+  const finish = (threadId: string, text: string, status = "completed") => Object.assign(threads.get(threadId)!.runs.at(-1)!, { status, text })
+  const answer = Effect.fnUntraced(function*(name: string, args: any) {
+    calls.push({ name, args })
+    if (name === "t3_project_list") return { projects: existsSync(process.env.RELAY_HOME!) ? [{ id: "p", title: "Relay", workspaceRoot: process.env.RELAY_HOME }] : [] }
+    if (name === "t3_thread_launch") {
+      const threadId = `t${threads.size + 1}`
+      threads.set(threadId, { runs: [] })
+      return { threadId, runId: run(threadId), link: "https://t3.test" }
+    }
+    if (name === "t3_thread_send") {
+      if (gone) { gone = false; return yield* new T3Error({ why: "refused", message: "T3 Code: Thread t1 is no longer available." }) }
+      return { threadId: args.threadId, runId: run(args.threadId) }
+    }
+    if (name === "t3_thread_wait") {
+      while (true) {
+        const now = threads.get(args.threadId)!.runs.find((r) => r.id === args.runId)!
+        if (now.status !== "running") return { status: now.status, timedOut: false }
+        yield* Effect.sleep("5 millis")
+      }
+    }
+    if (name === "t3_thread_list") return { threads: [...threads].map(([threadId, { runs }]) => ({ threadId, projectId: "p", title: threadId, updatedAt: "", status: runs.at(-1)!.status, latestRunId: runs.at(-1)!.id })) }
+    if (name === "t3_thread_read") {
+      return { thread: {}, items: args.view === "activity" ? [{ type: "web_search", runId: null, title: null }] : threads.get(args.threadId)!.runs.map((r) => ({ type: "assistant_message", runId: r.id, title: null, text: r.text })) }
+    }
+    return {}
+  })
+  const service = T3.of({
+    status: Effect.succeed({ state: "ready", text: "" }),
+    signIn: () => Effect.die("no"), signedIn: () => Effect.die("no"), signOut: Effect.void, code: Effect.succeed(undefined),
+    tool: (name, args, schema) => Effect.flatMap(answer(name, args), (value) => Effect.orDie(Schema.decodeUnknownEffect(schema)(value)))
+  })
+  return { service, calls, finish, run, lose: () => { gone = true }, named: (name: string) => calls.filter((c) => c.name === name) }
+}
+type Fake = ReturnType<typeof fakeT3>
+const run = <A, E>(fake: Fake, body: (team: (typeof Team)["Service"], store: (typeof Store.Store)["Service"]) => Effect.Effect<A, E, Scope.Scope>) =>
+  Effect.runPromise(Effect.gen(function*() { return yield* body(yield* Team, yield* Store.Store) }).pipe(
+    Effect.scoped,
+    Effect.provide(layer.pipe(Layer.provideMerge(Store.layer), Layer.provide([Layer.succeed(T3, fake.service), NodeServices.layer])))
+  ))
+const brief = { about: "You are Kit.", before: "" }
+
+test("a bot gets one lasting desk, takes new words into its work, and late answers are never lost", async () => {
+  const fake = fakeT3()
+  await run(fake, (team, store) =>
+    Effect.gen(function*() {
+      const kit = Effect.map(store.get, ({ contacts }) => contacts.find((c) => c.id === "kit")!)
+      const first = yield* Effect.forkChild(team.ask(yield* kit, brief, "Find releases"))
+      while ((yield* kit).desk === undefined) yield* Effect.sleep("5 millis")
+      assert.equal(yield* team.ask(yield* kit, brief, "Only the newest"), undefined)
+      fake.finish("t1", "  Version 5.  ")
+      assert.equal(yield* Fiber.join(first), "Version 5.")
+      assert.equal(fake.named("t3_thread_launch").length, 1)
+      const launch = fake.named("t3_thread_launch")[0]!.args
+      assert.deepEqual([launch.projectId, launch.runtimeMode, launch.modelSelection.instanceId], ["p", "auto", "codex"])
+      assert.match(launch.message, /^You are Kit\.[\s\S]*bots\/kit\/[\s\S]*Find releases$/)
+      // The desk is hidden again after each message, so the user only sees threads they asked for.
+      const hidden = fake.named("t3_thread_organize").map((c) => [c.args.threadId, c.args.action])
+      assert.deepEqual(hidden, [["t1", "snooze"], ["t1", "snooze"]])
+
+      // The call ends while the desk works on. The answer still comes.
+      const second = yield* Effect.forkChild(team.ask(yield* kit, brief, "Long job"))
+      while (fake.named("t3_thread_send").length < 2) yield* Effect.sleep("5 millis")
+      yield* Effect.sleep("30 millis")
+      yield* Fiber.interrupt(second)
+      fake.finish("t1", "Long job done.")
+      assert.deepEqual(yield* team.letters, { contactId: "kit", text: "Long job done." })
+      assert.deepEqual(yield* team.busy, {})
+
+      // A changed bot is told who it is now, once.
+      const third = yield* Effect.forkChild(team.ask(yield* kit, { ...brief, about: "You are Kit, a poet." }, "Hi"))
+      while (fake.named("t3_thread_send").length < 3) yield* Effect.sleep("5 millis")
+      yield* Effect.sleep("30 millis")
+      fake.finish("t1", "Hello.")
+      yield* Fiber.join(third)
+      assert.match(fake.named("t3_thread_send")[2]!.args.message, /a poet[\s\S]*Hi$/)
+    }))
+  // Relay was closed while helpers finished and woke the bot up.
+  fake.run("t1")
+  fake.finish("t1", "The helpers are done.")
+  await run(fake, (team) => Effect.map(team.letters, (letter) => assert.equal(letter.text, "The helpers are done.")))
+})
+
+test("a desk the user deleted is replaced, and a failed one says so", async () => {
+  const fake = fakeT3()
+  await run(fake, (team, store) =>
+    Effect.gen(function*() {
+      yield* store.modify((s) => [undefined, { ...s, contacts: s.contacts.map((c) => ({ ...c, desk: { threadId: "t1", link: "", heard: "", about: "" } })) }])
+      const atlas = (yield* store.get).contacts[0]!
+      fake.lose()
+      const asked = yield* Effect.forkChild(Effect.result(team.ask(atlas, brief, "Hi")))
+      while (fake.named("t3_thread_launch").length === 0) yield* Effect.sleep("5 millis")
+      yield* Effect.sleep("30 millis")
+      fake.finish("t1", "", "failed")
+      const result = yield* Fiber.join(asked)
+      assert.equal(result._tag, "Failure")
+    }))
+})

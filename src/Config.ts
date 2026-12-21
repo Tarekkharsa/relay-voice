@@ -1,0 +1,40 @@
+/** Settings with working defaults. Override any of them with an environment variable. */
+import { homedir } from "node:os"
+import { join } from "node:path"
+
+const root = join(import.meta.dirname, "..")
+const env = process.env
+const savedFile = env.RELAY_FILE ?? join(root, "data", "relay.json")
+
+export const config = {
+  root,
+  port: Number(env.RELAY_PORT ?? 4820),
+  savedFile,
+  /** Relay's own sign-in to T3 Code. Only you can read this file. */
+  t3KeyFile: savedFile.replace(/\.json$/, "") + ".t3-key",
+  emptyDir: join(root, "data", "empty"),
+  modelsDir: join(root, "vendor", "models"),
+  codex: { command: env.RELAY_CODEX ?? "codex", model: env.RELAY_CODEX_MODEL ?? "gpt-6-luna" },
+  t3: env.RELAY_T3 ?? "t3",
+  /** Where T3 Code listens on this computer. */
+  t3Url: env.RELAY_T3_URL ?? "http://127.0.0.1:3773",
+  /** The folder where the bots work. It becomes one project in T3 Code, with one thread for each bot. */
+  home: env.RELAY_HOME ?? join(homedir(), "Relay"),
+  /** How often to look for answers from desks nobody is waiting for. */
+  deskSeconds: Number(env.RELAY_DESK_SECONDS ?? 4),
+  /** The model behind each brain when a bot has a T3 thread. */
+  desks: {
+    claude: { instanceId: "claudeAgent", model: env.RELAY_DESK_CLAUDE ?? "claude-sonnet-5-5", options: { effort: "low" } },
+    chatgpt: { instanceId: "codex", model: env.RELAY_DESK_CHATGPT ?? "gpt-6.2-sol", options: { reasoningEffort: "low" } }
+  },
+  tailscale: env.RELAY_TAILSCALE ?? "tailscale",
+  /** A live call nobody speaks on ends by itself, so an open microphone is never forgotten. */
+  quietMinutes: Number(env.RELAY_QUIET_MINUTES ?? 15),
+  hex: {
+    command: env.RELAY_HEX ?? join(root, "vendor", "hex"),
+    dataDir: join(root, "vendor", "hex-data"),
+    discovery: join(env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "hex", "local-api.json"),
+    model: env.RELAY_HEX_MODEL ?? "parakeet_unified_en",
+    language: env.RELAY_HEX_LANGUAGE ?? "en"
+  }
+} as const

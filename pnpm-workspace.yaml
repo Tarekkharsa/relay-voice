@@ -1,0 +1,5 @@
+# Prebuilt binaries ship with these packages, so their install scripts are not needed.
+allowBuilds:
+  onnxruntime-node: false
+  protobufjs: false
+  sharp: false

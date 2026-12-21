@@ -1,0 +1,165 @@
+/** Thin HTTP edge: decode, call Relay, encode. Listens on this computer only; `Door` decides who may come in. */
+import { NodeHttpServer } from "@effect/platform-node"
+import { Effect, Layer, Schema, Stream } from "effect"
+import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http"
+import { HttpApiBuilder } from "effect/http-api"
+import { createServer } from "node:http"
+import { join } from "node:path"
+import { renderSVG } from "uqr"
+import { Api, Refused } from "./Api.ts"
+import { Away } from "./Away.ts"
+import { Calls } from "./Calls.ts"
+import { config } from "./Config.ts"
+import { CallEvent, TurnEvent } from "./Domain.ts"
+import { Door } from "./Door.ts"
+import { Ears } from "./Ears.ts"
+import { Plug } from "./Plug.ts"
+import { Relay, type Said } from "./Relay.ts"
+import { T3 } from "./T3.ts"
+import { Voice } from "./Voice.ts"
+import { pickSpeed, pickVoice, voices } from "./Voices.ts"
+
+const refuse = (error: { readonly message: string }) => new Refused({ message: error.message })
+
+const isHere = (host: string) => /^(localhost|127\.0\.0\.1)(:|$)/.test(host)
+
+const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers) {
+  const relay = yield* Relay
+  const ears = yield* Ears
+  const voice = yield* Voice
+  const calls = yield* Calls
+  const t3 = yield* T3
+  const away = yield* Away
+  return handlers.handleAll({
+    snapshot: () =>
+      Effect.gen(function*() {
+        const { contacts, messages } = yield* relay.saved
+        return {
+          contacts,
+          latest: Object.fromEntries(messages.map((m) => [m.contactId, m])),
+          voices: voices.map((v) => ({ ...v })),
+          ears: yield* ears.status,
+          voice: yield* voice.status,
+          calls: yield* calls.status,
+          busy: yield* relay.busy,
+          t3: yield* t3.status
+        }
+      }),
+    change: ({ params, payload }) => relay.change(params.id, payload).pipe(Effect.mapError(refuse)),
+    remove: ({ params }) => relay.remove(params.id).pipe(Effect.mapError(refuse)),
+    stop: ({ params }) => relay.stop(params.id).pipe(Effect.mapError(refuse)),
+    connect: Effect.fn(function*({ request }) {
+      // T3 sends the browser back to where it is now. "localhost" does not prove the browser is on this computer:
+      // T3 Code and ssh can forward the port to a laptop, which may run a T3 Code of its own. So the address that
+      // means this computer everywhere comes first.
+      const host = request.headers.host ?? ""
+      const shared = yield* away.addressOf(Number(new URL(config.t3Url).port))
+      const addresses = [...(shared === undefined ? [] : [shared]), ...(isHere(host) ? [config.t3Url] : [])]
+      if (addresses.length === 0) {
+        return yield* new Refused({ message: `T3 Code has no address this device can open. Do this step once on the computer where Relay runs, at http://localhost:${config.port}.` })
+      }
+      const url = yield* Effect.firstSuccessOf(
+        addresses.map((address) => t3.signIn({ t3: address, relay: `${isHere(host) ? "http" : "https"}://${host}` }))
+      ).pipe(Effect.mapError(refuse))
+      const code = yield* t3.code
+      return { url, ...(code === undefined ? {} : { code }) }
+    }),
+    disconnect: () => t3.signOut,
+    liveOn: () => calls.turnOn.pipe(Effect.mapError(refuse)),
+    liveOff: () => calls.turnOff.pipe(Effect.mapError(refuse)),
+    phone: () => away.share.pipe(Effect.map((url) => ({ url, code: renderSVG(url, { border: 2 }) })), Effect.mapError(refuse))
+  })
+}))
+
+/** Live news, one JSON object per line. Closing the request stops whatever is sending it. */
+const newsOf = <S extends Schema.ConstraintCodec<unknown, unknown, never, never>>(schema: S) => {
+  const encode = Schema.encodeEffect(Schema.fromJsonString(schema))
+  return (events: Stream.Stream<S["Type"]>) =>
+    HttpServerResponse.stream(
+      events.pipe(
+        Stream.mapEffect((event) => Effect.orDie(encode(event))),
+        Stream.map((line) => line + "\n"),
+        Stream.encodeText
+      ),
+      { contentType: "application/x-ndjson", headers: { "cache-control": "no-store" } }
+    )
+}
+const turnNews = newsOf(TurnEvent)
+const callNews = newsOf(CallEvent)
+
+const Live = HttpRouter.use(Effect.fnUntraced(function*(router) {
+  const relay = yield* Relay
+  const contactId = Effect.map(HttpRouter.schemaPathParams(Schema.Struct({ id: Schema.String })), ({ id }) => id)
+  /** Hold to talk, or one typed message. */
+  yield* router.add("POST", "/api/contacts/:id/turn", Effect.gen(function*() {
+    const id = yield* contactId
+    const request = yield* HttpServerRequest.HttpServerRequest
+    const said: Said = request.headers["content-type"] === "audio/wav"
+      ? { audio: new Uint8Array(yield* request.arrayBuffer) }
+      : { text: yield* request.text }
+    return turnNews(relay.turn(id, said))
+  }))
+  /** A live call. The body is the browser's WebRTC offer, and closing the request hangs up. */
+  yield* router.add("POST", "/api/contacts/:id/call", Effect.gen(function*() {
+    const id = yield* contactId
+    const { from } = yield* HttpRouter.schemaParams(Schema.Struct({ from: Schema.optional(Schema.String) }))
+    return callNews(relay.call(id, yield* (yield* HttpServerRequest.HttpServerRequest).text, from))
+  }))
+}))
+
+/** T3 sends the browser here after the user approved Relay, or did not. */
+const Back = HttpRouter.use(Effect.fnUntraced(function*(router) {
+  const t3 = yield* T3
+  yield* router.add("GET", "/t3/back", Effect.gen(function*() {
+    const back = yield* HttpRouter.schemaParams(Schema.Struct({ code: Schema.optional(Schema.String), state: Schema.optional(Schema.String) }))
+    const problem = back.code === undefined || back.state === undefined
+      ? "T3 Code was not connected."
+      : yield* t3.signedIn({ code: back.code, state: back.state }).pipe(Effect.as(""), Effect.catch(({ message }) => Effect.succeed(message)))
+    return HttpServerResponse.redirect(problem === "" ? "/?t3=connected" : `/?problem=${encodeURIComponent(problem)}`)
+  }))
+}))
+
+const Preview = HttpRouter.use(Effect.fnUntraced(function*(router) {
+  const voice = yield* Voice
+  yield* router.add("GET", "/api/preview", Effect.gen(function*() {
+    const query = yield* HttpRouter.schemaParams(Schema.Struct({ voice: Schema.String, speed: Schema.NumberFromString }))
+    const wav = yield* voice.say("Hi, this is how I sound.", pickVoice(query.voice), pickSpeed(query.speed))
+    return HttpServerResponse.uint8Array(wav, { contentType: "audio/wav" })
+  }))
+}))
+
+/** For T3 Code's agents. */
+const PlugIn = HttpRouter.use(Effect.fnUntraced(function*(router) {
+  const plug = yield* Plug
+  yield* router.add("POST", "/mcp", Effect.gen(function*() {
+    const answer = yield* plug.answer(yield* (yield* HttpServerRequest.HttpServerRequest).text)
+    return answer === undefined ? HttpServerResponse.empty({ status: 202 }) : HttpServerResponse.text(answer, { contentType: "application/json" })
+  }))
+}))
+
+/**
+ * Changes also need a custom header, which makes a browser ask permission first. Relay never gives it to other sites.
+ * Agents cannot send that header, so `/mcp` turns away everything that comes from a web page instead.
+ */
+const Guard = HttpRouter.middleware(Effect.gen(function*() {
+  const door = yield* Door
+  return (next) =>
+    Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ headers, method, url }) => {
+      const welcome = door.allows({ host: headers.host ?? "", origin: headers.origin, person: headers["tailscale-user-login"] })
+      const deliberate = method === "GET" || (url === "/mcp" ? headers.origin === undefined && headers["sec-fetch-site"] === undefined : headers["x-relay"] === "1")
+      return welcome && deliberate ? next : Effect.succeed(HttpServerResponse.empty({ status: 403 }))
+    })
+}), { global: true })
+
+const Routes = Layer.mergeAll(
+  HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }).pipe(Layer.provide(Handlers)),
+  Live,
+  Preview,
+  Back,
+  PlugIn,
+  HttpStaticServer.layer({ root: join(config.root, "web"), cacheControl: "no-cache" })
+).pipe(Layer.provide(Guard))
+
+export const layer = HttpRouter.serve(Routes, { disableLogger: true }).pipe(
+  Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: "127.0.0.1" }))
+)

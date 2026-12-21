@@ -1,0 +1,9 @@
+node_modules/
+# Downloaded by setup.sh
+vendor/
+# Your bots, conversations and sign-in. Never share this folder.
+data/
+*.t3-key
+*.log
+.env*
+.DS_Store
