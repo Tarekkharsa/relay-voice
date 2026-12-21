@@ -33,6 +33,7 @@ export class Relay extends Context.Service<Relay, {
   /** A live phone call. The first event answers the browser's offer. Interrupting it hangs up. */
   readonly call: (contactId: string, offer: string, invitation?: string) => Stream.Stream<CallEvent>
   /** Keep what a T3 Code thread is about, so the bot knows it when the user presses Call there. */
+  readonly invited: (id: string) => Effect.Effect<boolean>
   readonly invite: (name: string, about: string) => Effect.Effect<Invitation, RelayError>
   readonly change: (contactId: string, change: Partial<Pick<Contact, "voice" | "speed">>) => Effect.Effect<Contact, RelayError | StoreError>
   readonly remove: (contactId: string) => Effect.Effect<void, StoreError>
@@ -174,7 +175,8 @@ const make = Effect.gen(function*() {
           return spoken
         })
         for (const text of Reply.pieces(reply)) {
-          const wav = yield* Effect.option(voice.say(text, who.voice, who.speed))
+          // While the voice still downloads, the user reads the answer instead of waiting for minutes.
+          const wav = (yield* voice.status).state === "ready" ? yield* Effect.option(voice.say(text, who.voice, who.speed)) : Option.none()
           yield* Queue.offer(out, { type: "say", text, audio: Option.isSome(wav) ? Buffer.from(wav.value).toString("base64") : null })
         }
       }).pipe(
@@ -188,6 +190,7 @@ const make = Effect.gen(function*() {
     Stream.callback<CallEvent>((out) =>
       Effect.gen(function*() {
         const who = yield* contact(contactId)
+        if (invitation !== "" && !invitations.has(invitation)) return yield* new RelayError({ message: "That Call button is too old. Press the green button here." })
         const { contacts, messages } = yield* store.get
         const about = quote(invitations.get(invitation) ?? "")
         const phone = yield* calls.open({
@@ -270,6 +273,7 @@ const make = Effect.gen(function*() {
           }
           yield* Queue.offer(out, news)
           if (news.type === "ended") return
+          if (news.type === "fault") continue
           if (news.type === "words") {
             unfinished[news.from] += news.text
             continue
@@ -293,6 +297,7 @@ const make = Effect.gen(function*() {
     }),
     turn,
     call,
+    invited: (id) => Effect.sync(() => invitations.has(id)),
     invite: Effect.fn("Relay.invite")(function*(name, about) {
       const { contacts } = yield* store.get
       const wanted = name.trim().toLowerCase()

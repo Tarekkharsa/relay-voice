@@ -13,7 +13,9 @@ process.env.RELAY_HOME = join(dir, "Relay")
 process.env.RELAY_T3 = join(import.meta.dirname, "fake-t3.mjs")
 const Store = await import("../src/Store.ts")
 const { T3, T3Error } = await import("../src/T3.ts")
-const { Team, layer } = await import("../src/Team.ts")
+const { Team, layer, pickModel } = await import("../src/Team.ts")
+
+const able = (providerInstanceId: string, models: ReadonlyArray<string>, canRunChildTask = true) => ({ providerInstanceId, canRunChildTask, models: models.map((id) => ({ id })) })
 
 /** T3 Code, reduced to one project and its threads. The test decides when a run ends. */
 const fakeT3 = () => {
@@ -31,6 +33,7 @@ const fakeT3 = () => {
   const answer = Effect.fnUntraced(function*(name: string, args: any) {
     calls.push({ name, args })
     if (name === "t3_project_list") return { projects: existsSync(process.env.RELAY_HOME!) ? [{ id: "p", title: "Relay", workspaceRoot: process.env.RELAY_HOME }] : [] }
+    if (name === "orchestrator_capabilities") return { providers: [able("claudeAgent", ["claude-sonnet-5-5"]), able("codex", ["gpt-6.2-sol"])] }
     if (name === "t3_thread_launch") {
       const threadId = `t${threads.size + 1}`
       threads.set(threadId, { runs: [] })
@@ -123,4 +126,14 @@ test("a desk the user deleted is replaced, and a failed one says so", async () =
       const result = yield* Fiber.join(asked)
       assert.equal(result._tag, "Failure")
     }))
+})
+
+test("a bot works with whatever the user has in T3 Code", () => {
+  const pick = (...providers: Array<ReturnType<typeof able>>) => { const { instanceId, model } = pickModel("claude", { providers }) ?? { instanceId: "", model: "" }; return `${instanceId} ${model}`.trim() }
+  const codex = able("codex", ["gpt-6.2-sol"])
+  assert.equal(pick(codex, able("claudeAgent", ["claude-sonnet-5-5"])), "claudeAgent claude-sonnet-5-5")
+  assert.equal(pick(able("claudeAgent", ["claude-sonnet-5-5"], false), codex), "codex gpt-6.2-sol") // Claude is not signed in
+  assert.equal(pick(able("claudeAgent", ["claude-6"])), "claudeAgent claude-6")
+  assert.equal(pick(able("opencode", ["big-pickle"])), "opencode big-pickle")
+  assert.equal(pick(able("codex", [], false)), "")
 })

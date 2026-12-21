@@ -37,7 +37,7 @@ const Progress = Schema.fromJsonString(Schema.Struct({
 const make = Effect.gen(function*() {
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk)
   const files = yield* FileSystem.FileSystem
-  const status = yield* Ref.make<Status>({ state: "starting", text: "Hex is starting" })
+  const status = yield* Ref.make<Status>({ state: "starting", text: "Loading speech" })
   const setStatus = (next: Status) => Ref.set(status, next)
   const current = yield* Ref.make<Option.Option<Hex>>(Option.none())
   const { language, model } = config.hex
@@ -80,8 +80,8 @@ const make = Effect.gen(function*() {
           : setStatus({
             state: "starting",
             text: step.type === "downloading" && step.totalBytes
-              ? `Hex is downloading its speech model · ${Math.round(100 * (step.downloadedBytes ?? 0) / step.totalBytes)}%`
-              : "Hex is loading its speech model"
+              ? `Speech ${Math.round(100 * (step.downloadedBytes ?? 0) / step.totalBytes)}%`
+              : "Loading speech"
           })
       )
     )
@@ -96,7 +96,7 @@ const make = Effect.gen(function*() {
   }).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Hex did not start", error).pipe(
-        Effect.andThen(setStatus({ state: "failed", text: "Hex did not start. You can still type." }))
+        Effect.andThen(setStatus({ state: "failed", text: "Speech recognition did not start. To see why, run: relay log" }))
       )
     ),
     Effect.forkScoped
@@ -114,7 +114,7 @@ const make = Effect.gen(function*() {
       Effect.flatMap(HttpClientResponse.schemaBodyJson(Heard)),
       Effect.timeout("30 seconds"),
       Effect.tapError((error) => Effect.logWarning("Hex could not transcribe", error)),
-      Effect.mapError(() => new EarsError({ message: "Hex could not read that recording. Try again." }))
+      Effect.mapError(() => new EarsError({ message: "That recording could not be read. Try again." }))
     )
     return transcript.trim()
   })

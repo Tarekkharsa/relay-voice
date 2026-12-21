@@ -10,6 +10,7 @@ export class Away extends Context.Service<Away, {
   readonly addressOf: (port: number) => Effect.Effect<string | undefined>
   /** Share Relay with the user's own devices. It never opens Relay to the internet. */
   readonly share: Effect.Effect<string, AwayError>
+  readonly unshare: Effect.Effect<void>
 }>()("relay/Away") {}
 
 const Shared = Schema.fromJsonString(Schema.Struct({
@@ -28,14 +29,22 @@ export const layer = Layer.effect(
       Effect.flatMap(Schema.decodeEffect(Shared)),
       Effect.map(({ Web = {} }) => Object.entries(Web).map(([address, { Handlers = {} }]) => ({ address, to: Handlers["/"]?.Proxy })))
     )
+    const leadsTo = (port: number) => ({ to }: { to: string | undefined }) =>
+      to !== undefined && new RegExp(`^https?://(localhost|127\\.0\\.0\\.1):${port}/?$`).test(to)
     const addressOf = (port: number) =>
       shared.pipe(
-        Effect.map((all) => all.find(({ to }) => to !== undefined && new RegExp(`^https?://(localhost|127\\.0\\.0\\.1):${port}/?$`).test(to))?.address),
+        Effect.map((all) => all.find(leadsTo(port))?.address),
         Effect.map((address) => address === undefined ? undefined : `https://${address.replace(/:443$/, "")}`),
         Effect.orElseSucceed(() => undefined)
       )
     return Away.of({
       addressOf,
+      unshare: shared.pipe(
+        Effect.flatMap((all) =>
+          Effect.forEach(all.filter(leadsTo(config.port)), ({ address }) => tailscale("serve", `--https=${address.split(":")[1] ?? 443}`, "off"))
+        ),
+        Effect.ignore
+      ),
       share: Effect.gen(function*() {
         const known = yield* addressOf(config.port)
         if (known !== undefined) return known

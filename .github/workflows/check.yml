@@ -1,7 +1,7 @@
 name: Check
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
 permissions:
   contents: read
@@ -68,6 +68,18 @@ jobs:
           sh < install.sh
           curl -fsS http://localhost:4820/api/state >/dev/null
           grep mine ~/.relay/data/keep
+      - name: Another user of this computer gets nothing
+        run: |
+          test "$(sudo -u nobody curl -s -o /dev/null -w '%{http_code}' http://localhost:4820/api/state)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4820/api/state)" = 200
+      - name: A version that cannot start is taken back
+        run: |
+          mkdir /tmp/bad && tar xzf /tmp/relay.tar.gz -C /tmp/bad
+          echo 'throw new Error("broken")' > /tmp/bad/relay/src/main.ts
+          tar czf /tmp/bad.tar.gz -C /tmp/bad relay
+          ! RELAY_SOURCE=file:///tmp/bad.tar.gz sh < install.sh
+          curl -fsS http://localhost:4820/api/state >/dev/null
+          ! grep broken ~/.relay/app/src/main.ts
       - name: Stop and start
         run: |
           ~/.local/bin/relay stop
@@ -84,3 +96,24 @@ jobs:
           test ! -e ~/Library/LaunchAgents/app.relay.server.plist
           test ! -e ~/.config/systemd/user/relay.service
           ! curl -fs http://localhost:4820/api/state >/dev/null
+  no-systemd:
+    runs-on: ubuntu-latest
+    env:
+      RELAY_SOURCE: file:///tmp/relay.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - run: git archive --prefix=relay/ -o /tmp/relay.tar.gz HEAD
+      - name: Install, update, stop, start and uninstall
+        run: |
+          unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+          works() { curl -fs http://localhost:4820/api/state >/dev/null; }
+          sh < install.sh && works
+          first=$(cat ~/.relay/data/relay.pid)
+          sh < install.sh && works
+          test "$first" != "$(cat ~/.relay/data/relay.pid)"
+          ~/.local/bin/relay stop
+          if works; then exit 1; fi
+          ~/.local/bin/relay start && works
+          ~/.local/bin/relay uninstall
+          if works; then exit 1; fi
+          test ! -e ~/.relay

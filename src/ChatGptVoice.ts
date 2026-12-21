@@ -23,7 +23,7 @@ export const make = Effect.gen(function*() {
   const waiting = yield* Ref.make<Scope.Closeable | undefined>(undefined)
   const stopWaiting = Effect.flatMap(Ref.getAndSet(waiting, undefined), (old) => old === undefined ? Effect.void : Scope.close(old, Exit.void))
 
-  const turnOn: Way["turnOn"] = (done) =>
+  const turnOn: Way["turnOn"] = (done, { account: agreed }) =>
     Effect.gen(function*() {
       yield* stopWaiting
       const scope = yield* Scope.fork(life)
@@ -32,8 +32,10 @@ export const make = Effect.gen(function*() {
         const codex = yield* Codex.connect
         const account = yield* codex.account
         if (account?.type === "chatgpt") {
+          yield* Effect.forkIn(Scope.close(scope, Exit.void), life)
+          // It may be the account from work, so the user sees it before it pays for anything.
+          if (agreed !== account.text) return { account: account.text }
           yield* done(show(account))
-          yield* Effect.forkIn(stopWaiting, life)
           return {}
         }
         // Signing in here would replace what the user chose for Codex.

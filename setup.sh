@@ -15,16 +15,18 @@ command -v pnpm >/dev/null || { echo "Relay needs pnpm: https://pnpm.io/installa
 
 pnpm install --frozen-lockfile "$@"
 mkdir -p vendor
-if [ ! -e vendor/hex ]; then
+# An update of Relay can bring a newer Hex.
+if [ "$(cat vendor/hex.version 2>/dev/null)" != "$version" ]; then
   curl -fL -o "vendor/$file.new" "https://github.com/anomalyco/hex/releases/download/v$version/$file"
   if [ "$(uname -s)" = Darwin ]; then check="shasum -a 256 -c -"; else check="sha256sum -c -"; fi
   echo "$sum  vendor/$file.new" | $check
   case "$file" in
     *.zip)
-      ditto -x -k "vendor/$file.new" vendor/hex-app
-      app=$(find vendor/hex-app -maxdepth 2 -name '*.app' | head -1)
-      ln -s "${app#vendor/}/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)" vendor/hex ;;
+      ditto -x -k "vendor/$file.new" "vendor/hex-app-$version"
+      app=$(find "vendor/hex-app-$version" -maxdepth 2 -name '*.app' | head -1)
+      ln -sf "${app#vendor/}/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)" vendor/hex ;;
     *) chmod +x "vendor/$file.new" && mv "vendor/$file.new" vendor/hex ;;
   esac
+  echo "$version" > vendor/hex.version
 fi
 echo "Ready."

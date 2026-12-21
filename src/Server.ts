@@ -3,7 +3,7 @@ import { NodeHttpServer } from "@effect/platform-node"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import { createServer } from "node:http"
+import { createServer, type IncomingMessage } from "node:http"
 import { join } from "node:path"
 import { renderSVG } from "uqr"
 import { Api, Refused } from "./Api.ts"
@@ -13,6 +13,7 @@ import { config } from "./Config.ts"
 import { CallEvent, TurnEvent } from "./Domain.ts"
 import { Door } from "./Door.ts"
 import { Ears } from "./Ears.ts"
+import { peerOf } from "./Peer.ts"
 import { Plug } from "./Plug.ts"
 import { Relay, type Said } from "./Relay.ts"
 import { T3 } from "./T3.ts"
@@ -67,9 +68,11 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
       return { url, ...(code === undefined ? {} : { code }) }
     }),
     disconnect: () => t3.signOut,
-    liveOn: ({ payload }) => calls.turnOn(payload.way, payload.key).pipe(Effect.mapError(refuse)),
+    liveOn: ({ payload: { way, ...choice } }) => calls.turnOn(way, choice).pipe(Effect.mapError(refuse)),
     liveOff: () => calls.turnOff.pipe(Effect.mapError(refuse)),
     forgetKey: () => calls.forgetKey.pipe(Effect.mapError(refuse)),
+    invited: ({ params }) => Effect.map(relay.invited(params.id), (known) => ({ known })),
+    unshare: () => away.unshare,
     phone: () => away.share.pipe(Effect.map((url) => ({ url, code: renderSVG(url, { border: 2 }) })), Effect.mapError(refuse))
   })
 }))
@@ -147,10 +150,14 @@ const PlugIn = HttpRouter.use(Effect.fnUntraced(function*(router) {
 const Guard = HttpRouter.middleware(Effect.gen(function*() {
   const door = yield* Door
   return (next) =>
-    Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ headers, method, url }) => {
-      const welcome = door.allows({ host: headers.host ?? "", origin: headers.origin, person: headers["tailscale-user-login"] })
+    Effect.gen(function*() {
+      const { headers, method, source, url } = yield* HttpServerRequest.HttpServerRequest
+      const peer = yield* Effect.promise(() => peerOf((source as IncomingMessage).socket))
+      const welcome = door.allows({ host: headers.host ?? "", origin: headers.origin, person: headers["tailscale-user-login"], peer })
       const deliberate = method === "GET" || (url === "/mcp" ? headers.origin === undefined && headers["sec-fetch-site"] === undefined : headers["x-relay"] === "1")
-      return welcome && deliberate ? next : Effect.succeed(HttpServerResponse.empty({ status: 403 }))
+      if (!welcome || !deliberate) return HttpServerResponse.empty({ status: 403 })
+      // No other page may show Relay inside itself and trick the user into a click.
+      return HttpServerResponse.setHeader(yield* next, "content-security-policy", "frame-ancestors 'none'")
     })
 }), { global: true })
 
@@ -164,5 +171,5 @@ const Routes = Layer.mergeAll(
 ).pipe(Layer.provide(Guard))
 
 export const layer = HttpRouter.serve(Routes, { disableLogger: true }).pipe(
-  Layer.provide(NodeHttpServer.layer(createServer, { port: config.port, host: "127.0.0.1" }))
+  Layer.provide(NodeHttpServer.layer(() => createServer().on("connection", peerOf), { port: config.port, host: "127.0.0.1" }))
 )

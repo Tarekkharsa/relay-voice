@@ -4,7 +4,7 @@
  * a way to pay for it.
  */
 import { Context, Effect, Layer, Ref, type Scope } from "effect"
-import { type Call, CallError, type CallRequest, type SignIn, type Way } from "./Call.ts"
+import { type Call, CallError, type CallRequest, type Choice, type SignIn, type Way } from "./Call.ts"
 import * as ChatGptVoice from "./ChatGptVoice.ts"
 import type { LiveWay } from "./Domain.ts"
 import * as OpenAiVoice from "./OpenAiVoice.ts"
@@ -18,7 +18,7 @@ export class Calls extends Context.Service<Calls, {
   readonly status: Effect.Effect<Status & { readonly way?: LiveWay }>
   /** The end of the saved OpenAI key, if there is one. */
   readonly key: Effect.Effect<string | undefined>
-  readonly turnOn: (way: LiveWay, key?: string) => Effect.Effect<SignIn, CallError>
+  readonly turnOn: (way: LiveWay, choice?: Choice) => Effect.Effect<SignIn, CallError>
   /** The user stays signed in to Codex, and the OpenAI key stays saved. */
   readonly turnOff: Effect.Effect<void, CallError>
   readonly forgetKey: Effect.Effect<void, CallError>
@@ -50,9 +50,9 @@ const make = Effect.gen(function*() {
       return way === undefined ? off : { ...(yield* Ref.get(status)), way }
     }),
     key: openai.saved,
-    turnOn: Effect.fn("Calls.turnOn")(function*(way, key) {
+    turnOn: Effect.fn("Calls.turnOn")(function*(way, choice = {}) {
       yield* ways.chatgpt.turnOff
-      return yield* ways[way].turnOn((now) => choose(way, now), key)
+      return yield* ways[way].turnOn((now) => choose(way, now), choice)
     }),
     turnOff,
     forgetKey: Effect.gen(function*() {

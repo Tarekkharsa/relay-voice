@@ -6,7 +6,8 @@ set -eu
 
 main() {
   home="$HOME/.relay"
-  source=${RELAY_SOURCE:-https://codeload.github.com/Tarekkharsa/relay-voice/tar.gz/refs/heads/main}
+  release=v0.2.0
+  source=${RELAY_SOURCE:-https://codeload.github.com/Tarekkharsa/relay-voice/tar.gz/refs/tags/$release}
   node=v24.24.0
   case "$(uname -s)-$(uname -m)" in
     Linux-x86_64)  kind=linux-x64    sum=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 ;;
@@ -66,7 +67,7 @@ main() {
   # setup.sh writes through the links, so the new app must stand where the old one does: directly in ~/.relay.
   rm -rf "$home/app.new"
   mv "$work/app" "$home/app.new"
-  (cd "$home/app.new" && ./setup.sh --prod >"$home/data/install.log" 2>&1) || {
+  (cd "$home/app.new" && XDG_CACHE_HOME="$home/cache" ./setup.sh --prod --store-dir "$home/store" >"$home/data/install.log" 2>&1) || {
     tail -20 "$home/data/install.log" >&2
     echo "Relay could not be installed. The lines above say why." >&2
     exit 1
@@ -77,22 +78,29 @@ main() {
   rm -rf "$home/app.old"
   if [ -e "$home/app" ]; then mv "$home/app" "$home/app.old"; fi
   mv "$home/app.new" "$home/app"
-  rm -rf "$home/app.old"
   relay="$HOME/.local/bin/relay"
   mkdir -p "$HOME/.local/bin"
   if [ ! -e "$relay" ] || [ -L "$relay" ]; then ln -sfn "$home/app/bin/relay" "$relay"; else relay="$home/app/bin/relay"; fi
-  code=0
   PATH=$before
-  "$relay" start || code=$?
-  if [ "$code" = 3 ]; then exit 0; elif [ "$code" != 0 ]; then exit "$code"; fi
-  if [ "$(uname -s)" = Darwin ] && xcrun --find swiftc >/dev/null 2>&1 && [ "${CI:-}" = "" ]; then
+  if ! "$relay" start; then
+    if [ -e "$home/app.old" ]; then
+      rm -rf "$home/app.failed"
+      mv "$home/app" "$home/app.failed"
+      mv "$home/app.old" "$home/app"
+      "$relay" start && echo "The new version did not start, so the one you had is back." >&2
+    fi
+    exit 1
+  fi
+  rm -rf "$home/app.old" "$home/app.failed"
+  # Without the first check, macOS opens a window that offers to install the build tools.
+  if [ "$(uname -s)" = Darwin ] && xcode-select -p >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1 && [ "${CI:-}" = "" ]; then
     "$relay" app || echo "The Mac app could not be built. The page in your browser does the same."
   else
     "$relay" open
   fi
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) relay_note=" (in $HOME/.local/bin)" ;; esac
   echo
-  echo "Relay is ready at $("$relay" address). It starts by itself when you log in."
+  echo "Relay is ready at $("$relay" address). It runs in the background, so you can close this window."
   echo "More: relay help${relay_note:-}"
 }
 

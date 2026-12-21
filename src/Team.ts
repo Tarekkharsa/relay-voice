@@ -42,6 +42,29 @@ export class Team extends Context.Service<Team, {
 }>()("relay/Team") {}
 
 const Projects = Schema.Struct({ projects: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String, workspaceRoot: Schema.String })) })
+/** What T3 Code can start right now, with the models it tells about. */
+const Able = Schema.Struct({
+  providers: Schema.Array(Schema.Struct({
+    providerInstanceId: Schema.String,
+    canRunChildTask: Schema.Boolean,
+    omittedModels: Schema.optional(Schema.Number),
+    models: Schema.Array(Schema.Struct({ id: Schema.String }))
+  }))
+})
+type Model = { readonly instanceId: string; readonly model: string; readonly options?: Record<string, string> }
+/** The bot's own kind of model, else the other kind, else whatever this T3 Code has. Pure. */
+export const pickModel = (brain: Contact["brain"], { providers }: typeof Able.Type): Model | undefined => {
+  const able = providers.filter((p) => p.canRunChildTask)
+  for (const wanted of [config.desks[brain], config.desks[brain === "claude" ? "chatgpt" : "claude"]]) {
+    const provider = able.find((p) => p.providerInstanceId === wanted.instanceId)
+    if (provider === undefined) continue
+    const known = provider.models.length === 0 || (provider.omittedModels ?? 0) > 0 || provider.models.some((m) => m.id === wanted.model)
+    return known ? wanted : { instanceId: wanted.instanceId, model: provider.models[0]!.id }
+  }
+  const other = able.find((p) => p.models.length > 0)
+  return other === undefined ? undefined : { instanceId: other.providerInstanceId, model: other.models[0]!.id }
+}
+
 const Sent = Schema.Struct({ threadId: Schema.String, runId: Schema.String, link: Schema.optional(Schema.String) })
 const Waited = Schema.Struct({ status: Schema.String, timedOut: Schema.Boolean })
 const Threads = Schema.Struct({
@@ -132,13 +155,19 @@ const make = Effect.gen(function*() {
   const hide = (threadId: string) => t3.tool("t3_thread_organize", { threadId, ...outOfSight }, Schema.Unknown).pipe(Effect.ignore)
   const start = Effect.fnUntraced(function*(who: Contact, { about, before }: Brief, text: string) {
     const projectId = yield* office
+    // An older T3 Code may not have this tool. Then the bot's own kind is the best guess.
+    const model = yield* t3.tool("orchestrator_capabilities", {}, Able).pipe(
+      Effect.map((able) => pickModel(who.brain, able)),
+      Effect.catchIf((e) => e.why === "refused", () => Effect.succeed<Model | undefined>(config.desks[who.brain]))
+    )
+    if (model === undefined) return yield* new T3Error({ why: "refused", message: "Your bots need Claude or Codex. Sign in to one of them in T3 Code, then ask again." })
     const folder = join("bots", folderOf(who))
     yield* files.makeDirectory(join(config.home, folder), { recursive: true }).pipe(Effect.ignore)
     const sent = yield* t3.tool("t3_thread_launch", {
       projectId,
       title: `${who.name} (Relay)`,
       runtimeMode: "auto",
-      modelSelection: config.desks[who.brain],
+      modelSelection: model,
       message: `${about}\n\n${before}Your own folder is ${folder}/. Read ${folder}/MEMORY.md first if it exists.\n\n---\n\n${text}`
     }, Sent)
     yield* setDesk(who.id, () => ({ threadId: sent.threadId, link: sent.link ?? "", heard: "", about: fingerprint(about) }))
@@ -188,7 +217,10 @@ const make = Effect.gen(function*() {
             const text = yield* answer(run.threadId, run.runId)
             yield* heard(from.id, run.runId)
             if (status === "interrupted" || status === "cancelled") return "Stopped."
-            if (text === "") return yield* new T3Error({ why: "refused", message: `${from.name} stopped without an answer. Look at its thread in T3 Code.` })
+            if (text === "") return yield* new T3Error({ why: "refused", message: `${from.name} stopped without an answer. Its thread in T3 Code shows why. Often Claude or Codex is not signed in there.` })
+            if (text.length < 120 && /not logged in|please run \/login/i.test(text)) {
+              return yield* new T3Error({ why: "refused", message: `${from.name} cannot work, because T3 Code says it is not signed in: “${text}” Sign in there, then ask again.` })
+            }
             return text
           }
           if (status === "waiting") yield* Effect.sleep("2 seconds")

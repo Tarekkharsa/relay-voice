@@ -109,7 +109,8 @@ const render = () => {
   $("app").style.setProperty("--bot", colours[at % 6])
   $("name").textContent = who.name
   $("status").textContent = $("notice").textContent && floating ? $("notice").textContent
-    : live ? "Thinking…" : phone ? "Calling…" : state.busy[who.id] ? `${state.busy[who.id]}…` : fresh ? "Has a new result" : calls ? who.role : state.ears.state === "ready" ? "Hold to talk" : state.ears.text
+    : live ? "Thinking…" : phone ? "Calling…" : state.busy[who.id] ? `${state.busy[who.id]}…` : fresh ? "Has a new result" : holding ? "Listening…" : calls ? who.role : state.ears.state !== "ready" ? state.ears.text : state.voice.state === "starting" ? state.voice.text : "Hold to talk"
+  $("status").title = $("status").textContent
   $("app").classList.toggle("oncall", phone !== null && phone.since > 0)
   $("app").classList.toggle("busy", state.busy[who.id] !== undefined)
   $("chat").classList.toggle("new", fresh || state.contacts.some((c) => isNew(c.id)))
@@ -127,7 +128,7 @@ const render = () => {
   $("panel").hidden = panel === null
   for (const [button, name] of [["who", "bots"], ["chat", "said"], ["gear", "settings"]]) $(button).setAttribute("aria-expanded", String(panel === name))
   document.documentElement.classList.toggle("away", out)
-  if (panel) draw("panel", [panel, ...panels[panel].data(who, works)], () => panels[panel].build(who, works).filter(Boolean))
+  if (panel) draw("panel", [panel, ...panels[panel].data(who, works, calls)], () => panels[panel].build(who, works, calls).filter(Boolean))
   if (small) fit()
 }
 
@@ -138,15 +139,15 @@ const panels = {
       ...state.contacts.map((c, i) =>
         el("button", { type: "button", className: `bot${state.busy[c.id] ? " busy" : ""}`, onclick: () => choose(c.id), attrs: { "aria-current": String(c.id === current) } },
           face(i), el("span", {}, el("b", { textContent: c.name }), el("small", { textContent: state.busy[c.id] ? `${state.busy[c.id]}…` : isNew(c.id) ? "Has a new result" : c.role })), isNew(c.id) ? el("i") : null)),
-      el("p", { textContent: "Need another one? Call Kit and say what for." }),
+      el("p", { textContent: "Need another one? Ask Kit." }),
       touch || floating || inT3 ? null : el("button", { type: "button", className: "plain", textContent: "Use on phone", onclick: carry })
     ]
   },
   said: {
-    data: (who) => [who.name, talkOf(who), who.desk?.link, state.busy[who.id]],
-    build: (who) => [
+    data: (who, works, calls) => [who.name, talkOf(who), who.desk?.link, state.busy[who.id], calls],
+    build: (who, works, calls) => [
       ...talkOf(who).filter(([, text]) => text.trim()).map(([from, text]) => el("p", { className: from, textContent: short(text) })),
-      talkOf(who).length === 0 ? el("p", { className: "bot", textContent: { atlas: "Call and ask: “What needs my attention?”", kit: "Call and say: “Make me a writing coach.”" }[who.id] ?? "Nothing yet." }) : null,
+      talkOf(who).length === 0 ? el("p", { className: "bot", textContent: `${calls ? "Call" : "Hold the microphone"} and say: “${{ atlas: "What needs my attention?", kit: "Make me a writing coach." }[who.id] ?? "Hi, what can you do?"}”` }) : null,
       state.busy[who.id] ? el("div", { className: "work" }, el("span", { textContent: `${state.busy[who.id]}…` }), el("button", { type: "button", className: "quiet", textContent: "Stop", onclick: () => attempt(() => api("POST", `/api/contacts/${who.id}/stop`)) })) : null,
       who.desk?.link && !inT3 && !small ? el("a", { href: who.desk.link, target: "_blank", rel: "noreferrer", textContent: `Open ${who.name} in T3 Code` }) : null
     ]
@@ -178,9 +179,10 @@ const pick = (way) => {
   if (way === "openai" && calls.way !== way && key) return turnOn(way)
   render()
 }
-const turnOn = (way, key) => attempt(async () => {
+const turnOn = (way, choice = {}) => attempt(async () => {
   say("")
-  const { url, code } = await api("POST", "/api/live", { way, ...(key === undefined ? {} : { key }) })
+  const { account, url, code } = await api("POST", "/api/live", { way, ...choice })
+  ticket = account ? { account } : null
   if (!url) return
   if (app) return app.postMessage({ browser: true }) // Signing in belongs in the real browser.
   ticket = { url, code, copied: await navigator.clipboard.writeText(code).then(() => true, () => false) }
@@ -191,6 +193,9 @@ const ways = {
     label: "ChatGPT",
     build: (on) => {
       if (on) return [note(`Live calls on ${state.calls.text}, through your Codex. Experimental.`)]
+      if (ticket?.account) return [
+        note("Your Codex is signed in as ", el("b", { textContent: ticket.account }), ". Calls count toward that plan. For another account, sign in to Codex with it first."),
+        el("button", { type: "button", className: "main", textContent: "Use this account", onclick: () => turnOn("chatgpt", { account: ticket.account }) })]
       if (ticket) return [
         note(ticket.copied ? "Code copied: " : "Type this code there: ", el("b", { textContent: ticket.code }), ". Sign in with the account that should pay. If the code is refused, allow device codes in ChatGPT → Settings → Security."),
         el("a", { className: "main", href: ticket.url, target: "_blank", rel: "noreferrer", textContent: "Open ChatGPT" })]
@@ -207,7 +212,7 @@ const ways = {
       if (app) return [note("Live calls, about $0.05 a minute, billed by OpenAI. Add your key once in the browser, in these same settings."), el("button", { type: "button", className: "main", textContent: "Open in the browser", onclick: () => app.postMessage({ browser: true }) })]
       const key = el("input", { type: "password", placeholder: "sk-…", required: true, autocomplete: "off", spellcheck: false, attrs: { "aria-label": "OpenAI API key" } })
       return [
-        el("form", { className: "row", onsubmit: (e) => { e.preventDefault(); turnOn("openai", key.value) } }, key, el("button", { className: "main", textContent: "Save" })),
+        el("form", { className: "row", onsubmit: (e) => { e.preventDefault(); turnOn("openai", { key: key.value }) } }, key, el("button", { className: "main", textContent: "Save" })),
         note("Live calls, about $0.05 a minute, billed by OpenAI. Only your own Relay keeps the key. ", el("a", { href: "https://platform.openai.com/api-keys", target: "_blank", rel: "noreferrer", textContent: "Get a key" }))]
     }
   }
@@ -261,7 +266,7 @@ const refresh = async () => {
   } catch (error) {
     if (!(error instanceof TypeError)) throw error
     $("notice").dataset.offline = "1"
-    say("Relay is not running. Start it again, then this window reconnects.")
+    say("Relay is not running. In a terminal, run: relay start. This window then reconnects by itself.")
   }
 }
 
@@ -365,7 +370,7 @@ $("setup").querySelector("button").onclick = () => attempt(async () => {
   if (!code) return location.assign(url)
   const copied = await navigator.clipboard.writeText(code).then(() => true, () => false)
   $("setup").replaceChildren(
-    el("span", {}, copied ? "Code copied. On the next page, paste it and press Approve." : "On the next page, type this code and press Approve:", copied ? null : el("b", { textContent: ` ${code}` })),
+    el("span", {}, copied ? "Code copied. In T3 Code, paste it, then press Approve." : "In T3 Code, type this code, then press Approve:", copied ? null : el("b", { textContent: ` ${code}` })),
     el("a", { className: "main", href: url, textContent: "Open T3 Code" }))
 })
 
@@ -441,7 +446,7 @@ const dial = async (from = "") => {
   hangUp()
   hush()
   say("")
-  const mine = { contactId: current, you: "", bot: "", done: {}, since: 0, muted: false, abort: new AbortController(), pc: new RTCPeerConnection() }
+  const mine = { contactId: current, you: "", bot: "", done: {}, since: 0, news: Date.now(), muted: false, abort: new AbortController(), pc: new RTCPeerConnection() }
   phone = mine
   app?.postMessage({ call: true })
   panel = floating || panel === null ? null : "said"
@@ -464,6 +469,8 @@ const dial = async (from = "") => {
     }
     let quiet = 0
     mine.watch = setInterval(() => {
+      // Relay says something every ten seconds. Without it nobody would end the call, and the call costs money.
+      if (Date.now() - mine.news > 30_000) return hangUp("Relay stopped answering, so the call ended.")
       const loud = theirs()
       quiet = loud > 0.008 ? 0 : quiet + 1
       speaking(quiet < 6)
@@ -480,6 +487,7 @@ const dial = async (from = "") => {
     const path = `/api/contacts/${mine.contactId}/call${from === "" ? "" : `?from=${encodeURIComponent(from)}`}`
     await news(path, { method: "POST", headers: { "x-relay": "1", "content-type": "application/sdp" }, body: pc.localDescription.sdp, signal: mine.abort.signal }, async (event) => {
       if (phone !== mine) return
+      mine.news = Date.now()
       if (event.type === "answer") await pc.setRemoteDescription({ type: "answer", sdp: event.sdp })
       if (event.type === "words") {
         if (mine.done[event.from] !== false) mine[event.from] = ""
@@ -564,8 +572,9 @@ const listen = async () => {
   hush()
   say("")
   $("mic").classList.add("on")
+  render()
   try {
-    if (state.ears.state !== "ready") throw new Error(`${state.ears.text}.`)
+    if (state.ears.state !== "ready") { holding = false; idle(); return say(state.ears.state === "failed" ? state.ears.text : "Speech is still loading. The widget shows how far it is.", state.ears.state !== "failed") }
     if (!navigator.mediaDevices) throw new Error("The browser only allows the microphone on localhost or https.")
     speaker().resume()
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
@@ -585,7 +594,7 @@ const listen = async () => {
     say(micProblem(error))
   }
 }
-const idle = () => { $("mic").classList.remove("on") }
+const idle = () => { $("mic").classList.remove("on"); if (state) render() }
 const release = async () => {
   holding = false
   idle()
@@ -629,7 +638,9 @@ if (state && asked.has("call") && state.contacts.some((c) => c.id === asked.get(
   current = asked.get("call")
   localStorage.setItem("relay.contact", current)
   render()
-  const from = asked.get("from") ?? undefined, wanted = from !== undefined && state.calls.state === "ready"
+  // Only a Call button that Relay itself made may call at once. Any other page can send the user here too.
+  const id = asked.get("from"), from = id && (await api("GET", `/api/invitations/${encodeURIComponent(id)}`)).known ? id : undefined
+  const wanted = from !== undefined && state.calls.state === "ready"
   if (!(await popOut(from, wanted)) && wanted) dial(from)
 } else if (state && inT3 && localStorage.getItem("relay.pill")) popOut(undefined, false)
 if (state && asks) obey(asks)

@@ -40,14 +40,21 @@ export class Api extends HttpApi.make("relay").add(
     /** Relay's own sign-in to T3 Code: its page, where the user decides, and a code to paste there. */
     HttpApiEndpoint.post("connect", "/api/t3", { success: Schema.Struct({ url: Schema.String, code: Schema.optionalKey(Schema.String) }), error: refused }),
     HttpApiEndpoint.delete("disconnect", "/api/t3"),
-    /** Live voice. When Codex has no sign-in yet, the answer is OpenAI's page and the code to type there. */
+    /**
+     * Live voice. For ChatGPT, the first answer is the account that Codex uses. Send it back to agree. When Codex has
+     * no sign-in yet, the answer is OpenAI's page and the code to type there.
+     */
     HttpApiEndpoint.post("liveOn", "/api/live", {
-      payload: Schema.Struct({ way: LiveWay, key: Schema.optionalKey(Schema.String) }),
-      success: Schema.Struct({ url: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String) }),
+      payload: Schema.Struct({ way: LiveWay, key: Schema.optionalKey(Schema.String), account: Schema.optionalKey(Schema.String) }),
+      success: Schema.Struct({ account: Schema.optionalKey(Schema.String), url: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String) }),
       error: refused
     }),
     HttpApiEndpoint.delete("liveOff", "/api/live", { error: refused }),
     HttpApiEndpoint.delete("forgetKey", "/api/live/key", { error: refused }),
+    /** Whether a Call button in T3 Code made this id. Only then may a page call by itself. */
+    HttpApiEndpoint.get("invited", "/api/invitations/:id", { params: id, success: Schema.Struct({ known: Schema.Boolean }) }),
+    /** Take back what `phone` shared. */
+    HttpApiEndpoint.delete("unshare", "/api/phone"),
     /** Share Relay with the user's phone. `code` is a QR code as SVG. */
     HttpApiEndpoint.post("phone", "/api/phone", { success: Schema.Struct({ url: Schema.String, code: Schema.String }), error: refused })
   )

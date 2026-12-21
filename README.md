@@ -18,25 +18,31 @@ stay in T3 Code.
 
 ## Set it up
 
+You need:
+
+- **[T3 Code](https://github.com/pingdotgg/t3code), open, with Claude or Codex signed in.** That is where your bots work.
+- **Linux, or a Mac with Apple silicon.** On Windows, use WSL.
+- **About 2 GB of space**, mostly for the speech models.
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh | sh
 ```
 
 Run this once, on the computer where T3 Code does the work. Your other computers and your phone
 [connect to that one](#more-places-to-use-it). Relay opens when it is ready. From then on it runs in the background and
-starts when you log in, so there is no terminal to keep open. On a Mac with Apple's build tools you also get the
+starts with your computer, so there is no terminal to keep open. (Without systemd, as in some WSL setups, run
+`relay start` after a restart.) On a Mac with Apple's build tools you also get the
 [small app](#more-places-to-use-it).
 
 Then, once:
 
-1. Press **Connect T3 Code**. T3 Code opens, and a one-time code is copied for you.
-2. Paste the code and press **Approve**. Keep the level "Auto".
+1. Press **Connect**, then **Open T3 Code**. A one-time code is already copied for you.
+2. Paste the code in T3 Code and press **Approve**. The level is then "Auto".
 3. Hold the microphone and say "What needs my attention?".
 
-The speech models download in the background the first time. The widget shows how far they are.
+The speech models download the first time, which takes a few minutes. The widget shows how far they are.
 
-It works on Linux and on Macs with Apple silicon. On Windows, use WSL. You need nothing else: Relay uses your
-Node when it is 24 or newer, and gets its own when it is not. With the speech models it takes about 2 GB, all in `~/.relay`.
+Relay uses your Node when it is 24 or newer, and gets its own when it is not. Everything is in `~/.relay`.
 
 | Command | What it does |
 |---|---|
@@ -44,7 +50,7 @@ Node when it is 24 or newer, and gets its own when it is not. With the speech mo
 | `relay update` | Get the newest version |
 | `relay stop`, `relay start` | Turn it off and on |
 | `relay log` | Show what went wrong |
-| `relay uninstall` | Remove everything |
+| `relay uninstall` | Remove Relay, its settings and its keys |
 
 If Relay cannot find `codex` or `t3`, run `relay start` in a terminal where they work. If your T3 Code uses another port, put
 `RELAY_T3_URL=http://127.0.0.1:<port>` in `~/.relay/settings.env` and run `relay start`.
@@ -64,8 +70,8 @@ Pick one in the settings. You can change it any time.
 | Official way | Yes | No, experimental | Yes |
 
 **ChatGPT** uses an experimental part of Codex, so a Codex update can break it. OpenAI has not said whether other apps may
-use it this way. Nobody can promise that your account is safe, so it is your choice. The settings show which account pays.
-Check that it is the right one, for example not the one from work.
+use it this way. Nobody can promise that your account is safe, so it is your choice. Relay shows you the account before it
+uses it. Check that it is the right one, for example not the one from work.
 
 **API key** needs a key from [your OpenAI account](https://platform.openai.com/api-keys). Make one only for Relay, in a
 project with a spending limit. A call that stays quiet for 15 minutes ends by itself. This way is new and has been tested
@@ -74,7 +80,7 @@ only with a stand-in for OpenAI, so please [report](https://github.com/Tarekkhar
 ## Sign-ins
 
 Everybody installs their own Relay, on their own computer, with their own accounts. There is no Relay account and no
-shared Relay server, and nobody can use yours: it answers only your own devices.
+shared Relay server. Yours answers only your own user on this computer, and your own devices.
 
 | What | How | Where the key is |
 |---|---|---|
@@ -139,6 +145,7 @@ about. To keep the call inside T3 Code, use its desktop app and choose Settings 
 | `Voice.ts` | Kokoro, text to speech |
 | `Calls.ts` | Live calls, with one file for each way: `ChatGptVoice.ts` and `OpenAiVoice.ts` |
 | `Plug.ts` | The Call button inside T3 Code |
+| `Door.ts`, `Peer.ts` | Who may come in |
 | `People.ts` | The first two bots, and the rules every bot gets |
 
 `src/main.ts` picks each part in a single line. To replace one, write another layer for its service and change that line.
@@ -153,7 +160,8 @@ To change Relay, clone this repository and run `./setup.sh`, then `pnpm start`. 
 
 - T3 Code enforces the access level you approved. With "Auto", it asks you in T3 Code about anything unusual.
 - The rules tell bots to ask before they send, publish, merge, delete or buy. That is an instruction, not a lock.
-- Relay listens on this computer only. Any program you run here can still reach it. Never use `tailscale funnel`.
+- Relay listens on this computer only and refuses other users of it. Programs that you run yourself can reach it. Never use
+  `tailscale funnel`.
 
 ## License
 

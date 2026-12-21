@@ -46,9 +46,9 @@ const Reply = Schema.fromJsonString(Schema.Struct({
   error: Schema.optional(Schema.Struct({ message: Schema.String }))
 }))
 
-const offline = new T3Error({ why: "offline", message: "T3 Code did not answer. Is it running?" })
+const offline = new T3Error({ why: "offline", message: `T3 Code did not answer on port ${new URL(config.t3Url).port || 80}. Open T3 Code, then try again.` })
 const strange = new T3Error({ why: "refused", message: "T3 Code answered in a format Relay does not know." })
-const signInAgain = new T3Error({ why: "signin", message: "Connect T3 Code again. The old sign-in has ended." })
+const signInAgain = new T3Error({ why: "signin", message: "T3 Code does not know Relay any more. Connect it again." })
 
 const make = Effect.gen(function*() {
   const http = yield* HttpClient.HttpClient
@@ -123,6 +123,7 @@ const make = Effect.gen(function*() {
     const text = yield* Effect.orDie(Schema.encodeEffect(KeyJson)(fresh))
     yield* files.writeFileString(config.t3KeyFile, text, { mode: 0o600 }).pipe(Effect.mapError(() => strange))
     yield* Ref.set(session, undefined)
+    yield* Ref.set(refused, false)
     yield* Ref.set(key, Option.some(fresh))
   })
 
@@ -138,6 +139,8 @@ const make = Effect.gen(function*() {
 
   // ----------------------------------------------------------------------------------------- tools
   const session = yield* Ref.make<string | undefined>(undefined)
+  /** T3 Code said no to the key. That can also be another T3 Code on the same port, so the key is kept and tried again. */
+  const refused = yield* Ref.make(false)
   const opening = yield* Semaphore.make(1)
   let serial = 0
 
@@ -151,9 +154,11 @@ const make = Effect.gen(function*() {
       HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", id: ++serial, method, params })
     ), "60 seconds")
     if (answer.response.status === 401) {
-      yield* forget
+      yield* Ref.set(refused, true)
+      yield* Ref.set(session, undefined)
       return yield* signInAgain
     }
+    yield* Ref.set(refused, false)
     return answer
   })
   const open = Effect.gen(function*() {
@@ -169,6 +174,8 @@ const make = Effect.gen(function*() {
     yield* Ref.set(session, id)
     return id
   }).pipe(opening.withPermits(1))
+
+  yield* Effect.flatMap(Ref.get(refused), (no) => no ? Effect.ignore(open) : Effect.void).pipe(Effect.delay("30 seconds"), Effect.forever, Effect.forkScoped)
 
   const tool: T3["Service"]["tool"] = Effect.fnUntraced(function*(name, args, schema) {
     let id = yield* open
@@ -205,7 +212,7 @@ const make = Effect.gen(function*() {
     tool,
     status: Effect.gen(function*() {
       const now = yield* Ref.get(key)
-      return Option.isSome(now) && now.value.until > (yield* Clock.currentTimeMillis)
+      return Option.isSome(now) && !(yield* Ref.get(refused)) && now.value.until > (yield* Clock.currentTimeMillis)
         ? { state: "ready", text: "T3 Code · connected" }
         : { state: "failed", text: "T3 Code is not connected" }
     })

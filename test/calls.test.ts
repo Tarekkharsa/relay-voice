@@ -2,6 +2,7 @@ import { NodeHttpClient, NodeServices } from "@effect/platform-node"
 import { Effect, FileSystem, Layer, Result, type Scope } from "effect"
 import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs"
+import { type AddressInfo, connect, createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -15,6 +16,7 @@ process.env.RELAY_OPENAI_URL = openai.url
 process.env.RELAY_FILE = join(mkdtempSync(join(tmpdir(), "relay-calls-")), "relay.json")
 // Settings are read once, when the modules load.
 const { allows } = await import("../src/Door.ts")
+const { ownerIn, peerOf } = await import("../src/Peer.ts")
 const Calls = await import("../src/Calls.ts")
 const { config } = await import("../src/Config.ts")
 const Store = await import("../src/Store.ts")
@@ -33,7 +35,12 @@ const request = { offer: "offer", prompt: "", greeting: "Greet them.", voice: "a
 const dial = <A>(offer: string, body: (call: import("../src/Calls.ts").Call) => Effect.Effect<A>) =>
   run("chatgpt", (calls) =>
     Effect.gen(function*() {
-      assert.deepEqual(yield* calls.turnOn("chatgpt"), {})
+      const account = "me@example.com · plus"
+      yield* calls.turnOff
+      assert.deepEqual(yield* calls.turnOn("chatgpt"), { account }) // the user sees who pays first
+      assert.deepEqual(yield* calls.turnOn("chatgpt", { account: "other@example.com" }), { account })
+      assert.equal((yield* calls.status).way, undefined)
+      assert.deepEqual(yield* calls.turnOn("chatgpt", { account }), {})
       assert.deepEqual(yield* calls.status, { way: "chatgpt", state: "ready", text: "me@example.com · plus" })
       return yield* Effect.result(Effect.flatMap(calls.open({ ...request, offer }), body))
     }))
@@ -61,7 +68,7 @@ test("live voice is the user's choice, and spends nothing but a ChatGPT plan", a
   const open = (calls: (typeof Calls.Calls)["Service"]) => Effect.result(calls.open(request))
   await run("chatgpt", (calls) =>
     Effect.gen(function*() {
-      yield* calls.turnOn("chatgpt")
+      yield* calls.turnOn("chatgpt", { account: "me@example.com · plus" })
       yield* calls.turnOff
       assert.equal((yield* calls.status).state, "off")
       assert.ok(Result.isFailure(yield* open(calls)))
@@ -94,13 +101,13 @@ test("an OpenAI key is checked, kept in its own private file, and used only when
       const file = config.openAiKeyFile
       yield* calls.turnOff
       for (const [key, why] of [["hello", /not an OpenAI API key/], ["sk-admin-0123456789abcdef", /whole organization/], ["sk-wrong-0123456789abcdef", /does not accept/], [undefined, /Add your OpenAI key/]] as const) {
-        const refused = yield* Effect.result(calls.turnOn("openai", key))
+        const refused = yield* Effect.result(calls.turnOn("openai", key === undefined ? {} : { key }))
         assert.ok(Result.isFailure(refused) && why.test(refused.failure.message))
       }
       assert.deepEqual(openai.asked, ["GET /models/gpt-live-1.2 sk-wrong-0123456789abcdef"]) // nothing else left this computer
       assert.equal(existsSync(file), false)
 
-      yield* calls.turnOn("openai", ` ${goodKey}\n`)
+      yield* calls.turnOn("openai", { key: ` ${goodKey}\n` })
       assert.deepEqual(yield* calls.status, { way: "openai", state: "ready", text: `your key ending in ${goodKey.slice(-4)}` })
       assert.equal(readFileSync(file, "utf8"), goodKey)
       assert.equal(statSync(file).mode & 0o777, 0o600)
@@ -117,7 +124,7 @@ test("an OpenAI key is checked, kept in its own private file, and used only when
 test("an OpenAI call turns loose words into lines, hands work over, and ends at OpenAI too", () =>
   run("chatgpt", (calls) =>
     Effect.gen(function*() {
-      yield* calls.turnOn("openai", goodKey)
+      yield* calls.turnOn("openai", { key: goodKey })
       yield* Effect.scoped(Effect.gen(function*() {
         const call = yield* calls.open({ ...request, history: [{ from: "you", text: "Hi" }, { from: "bot", text: "Hello" }] })
         assert.equal(call.answer, "answer to offer")
@@ -138,6 +145,18 @@ test("an OpenAI call turns loose words into lines, hands work over, and ends at 
         assert.deepEqual(yield* lines, { type: "asked", id: "job", text: "Check the weather." })
         openai.send({ type: "session.output_transcript.delta", delta: "On it.", start_ms: 900, end_ms: 1200 })
         assert.deepEqual(yield* lines, { type: "line", from: "bot", text: "On it." })
+        // A second handover whose words arrive late: Relay waits for them, and never repeats the first request.
+        openai.send({ type: "session.delegation.created", delegation: { id: "late", target: "client" } })
+        const sound = setInterval(() => openai.send({ type: "session.output_audio.delta", delta: "" }), 50)
+        setTimeout(() => openai.send({ type: "session.input_transcript.delta", delta: " Stop that.", start_ms: 5000, end_ms: 5400 }), 900)
+        assert.deepEqual(yield* lines, { type: "line", from: "you", text: "Stop that." }) // also while sound keeps coming
+        assert.deepEqual(yield* lines, { type: "asked", id: "late", text: "Stop that." })
+        clearInterval(sound)
+        openai.send({ type: "session.delegation.created", delegation: { id: "empty", target: "client" } })
+        while (openai.heard.length < 1) yield* Effect.sleep("20 millis")
+        assert.match(openai.heard.shift().content, /Nothing new was asked/)
+        openai.send({ type: "error", error: { message: "No access." } })
+        assert.deepEqual(yield* lines, { type: "fault", text: "OpenAI: No access." })
         yield* call.say("Sunny.", "job")
         yield* call.note("Quiet.")
         while (openai.heard.length < 2) yield* Effect.sleep("5 millis")
@@ -154,14 +173,36 @@ test("an OpenAI call turns loose words into lines, hands work over, and ends at 
 
 test("the door opens for this computer and the owner's own devices, and nobody else", () => {
   const door = allows({ name: "desk.example.ts.net", owner: "me@example.com" })
-  const away = { host: "desk.example.ts.net:8448", origin: "https://desk.example.ts.net:8448", person: "me@example.com" }
-  assert.ok(door({ host: "localhost:4820", origin: undefined, person: undefined }))
-  assert.ok(door({ host: "localhost:4820", origin: "http://localhost:4820", person: undefined }))
+  const away = { host: "desk.example.ts.net:8448", origin: "https://desk.example.ts.net:8448", person: "me@example.com", peer: "system" } as const
+  const mine = { host: "localhost:4820", origin: undefined, person: undefined, peer: "user" } as const
+  assert.ok(door(mine))
+  assert.ok(door({ ...mine, origin: "http://localhost:4820" }))
   assert.ok(door(away))
   assert.equal(door({ ...away, person: "colleague@example.com" }), false)
   assert.equal(door({ ...away, person: undefined }), false) // tagged devices and public Funnel visitors
   assert.equal(door({ ...away, origin: "https://desk.example.ts.net:8443" }), false) // another app on this computer
   assert.equal(door({ ...away, host: "evil.example.com" }), false)
-  assert.equal(door({ host: "localhost:4820", origin: "https://evil.example.com", person: "me@example.com" }), false)
+  assert.equal(door({ ...mine, origin: "https://evil.example.com", person: "me@example.com" }), false)
   assert.equal(allows(undefined)(away), false)
+  // Another account on a shared computer, also when it pretends to be Tailscale.
+  for (const knock of [mine, away]) assert.equal(door({ ...knock, peer: "other" }), false)
+  assert.equal(door({ ...mine, peer: "unknown" }), false)
+})
+
+test("the system knows whose connection it is", async () => {
+  const row = (from: string, to: string, state: string, uid: number) => `   0: 0100007F:${from} 0100007F:${to} ${state} 00000000:00000000 00:00000000 00000000  ${uid}        0 1`
+  const table = ["sl local_address", row("12D4", "9C40", "01", 1000), row("9C40", "12D4", "01", 1000)].join("\n")
+  assert.equal(ownerIn(table, 0x9c40, 0x12d4, 1000), "user")
+  assert.equal(ownerIn(table, 0x9c40, 0x12d4, 1001), "other")
+  assert.equal(ownerIn(table, 0x9c41, 0x12d4, 1000), undefined)
+  assert.equal(ownerIn(row("9C40", "12D4", "01", 0), 0x9c40, 0x12d4, 1000), "system")
+  assert.equal(ownerIn(row("9C40", "12D4", "06", 0), 0x9c40, 0x12d4, 1000), "other") // already closed
+  // And for real, on this system.
+  const server = createServer()
+  const peer = new Promise<string>((done) => server.on("connection", (socket) => peerOf(socket).then(done)))
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready))
+  const client = connect((server.address() as AddressInfo).port, "127.0.0.1")
+  assert.equal(await peer, "user")
+  client.destroy()
+  server.close()
 })

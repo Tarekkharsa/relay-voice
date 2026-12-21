@@ -73,6 +73,11 @@ test("the sign-in is Relay's own, works once, and survives a restart of either s
       revoked = true
       assert.equal((yield* Effect.flip(t3.tool("good", { value: 3 }, Ok))).why, "signin")
       assert.equal((yield* t3.status).state, "failed")
+      assert.equal(existsSync(config.t3KeyFile), true) // it may have been another T3 Code on that port
+      revoked = false
+      assert.deepEqual(yield* t3.tool("good", { value: 4 }, Ok), { ok: 4 })
+      assert.equal((yield* t3.status).state, "ready")
+      yield* t3.signOut
       assert.equal(existsSync(config.t3KeyFile), false)
     }))
 })

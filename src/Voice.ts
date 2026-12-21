@@ -1,7 +1,8 @@
 /** Text to speech with Kokoro, on this computer. */
-import { env } from "@huggingface/transformers"
-import { Context, Deferred, Effect, Layer, Ref, Schema, Semaphore } from "effect"
+import { AutoTokenizer, env, StyleTextToSpeech2Model } from "@huggingface/transformers"
+import { Context, Deferred, Effect, FileSystem, Layer, Ref, Schema, Semaphore } from "effect"
 import { KokoroTTS } from "kokoro-js"
+import { join } from "node:path"
 import { config } from "./Config.ts"
 import type { Status } from "./Status.ts"
 
@@ -13,18 +14,44 @@ export class Voice extends Context.Service<Voice, {
   readonly say: (text: string, voice: string, speed: number) => Effect.Effect<Uint8Array, VoiceError>
 }>()("relay/Voice") {}
 
+const name = "onnx-community/Kokoro-82M-v1.0-ONNX"
+/** One exact version, so a change at Hugging Face never reaches a user unseen. */
+const revision = "1939ad2a8e416c0acfeecc08a694d14ef25f2231"
+
 const make = Effect.gen(function*() {
   env.cacheDir = config.modelsDir
-  const status = yield* Ref.make<Status>({ state: "starting", text: "Kokoro is loading" })
+  const status = yield* Ref.make<Status>({ state: "starting", text: "Loading voice" })
   const setStatus = (next: Status) => Ref.set(status, next)
   const model = yield* Deferred.make<KokoroTTS, VoiceError>()
   // One sentence at a time: parallel runs compete for the same processor cores.
   const turn = yield* Semaphore.make(1)
 
-  yield* Effect.tryPromise({
-    try: () => KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "fp32", device: "cpu" }),
-    catch: () => new VoiceError({ message: "The voice did not load. Replies stay as text." })
-  }).pipe(
+  const files = yield* FileSystem.FileSystem
+  const folder = join(config.modelsDir, name, revision)
+  const complete = join(folder, "complete")
+
+  const load = Effect.tryPromise({
+    try: async () => {
+      const progress_callback = (step: { status: string; file?: string; progress?: number }) => {
+        if (step.status !== "progress" || !step.file?.endsWith(".onnx")) return
+        const done = Math.floor(step.progress ?? 0)
+        Effect.runSync(setStatus({ state: "starting", text: done < 100 ? `Voice ${done}%` : "Loading voice" }))
+      }
+      const [model, tokenizer] = await Promise.all([
+        StyleTextToSpeech2Model.from_pretrained(name, { revision, dtype: "fp32", device: "cpu", progress_callback }),
+        AutoTokenizer.from_pretrained(name, { revision })
+      ])
+      return new KokoroTTS(model as StyleTextToSpeech2Model, tokenizer)
+    },
+    catch: (cause) => cause
+  }).pipe(Effect.tapError((cause) => Effect.logWarning("Kokoro did not load", cause)))
+  yield* load.pipe(
+    // A download that stopped halfway leaves a broken file behind. Fetch it again, once.
+    Effect.catch((cause) =>
+      Effect.flatMap(files.exists(complete), (whole) => whole ? Effect.fail(cause) : Effect.andThen(files.remove(folder, { recursive: true, force: true }), load))
+    ),
+    Effect.tap(() => Effect.ignore(files.writeFileString(complete, ""))),
+    Effect.mapError(() => new VoiceError({ message: "The voice did not load, so answers are text only. Check the internet, then run: relay start" })),
     Effect.tap(() => setStatus({ state: "ready", text: "Kokoro · on this computer" })),
     Effect.tapError((error) => setStatus({ state: "failed", text: error.message })),
     (load) => Deferred.complete(model, load),

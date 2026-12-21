@@ -12,6 +12,8 @@ export type CallNews =
   | { readonly type: "line"; readonly from: Speaker; readonly text: string }
   /** The voice hands over something it cannot do itself. Give `id` back with the result. */
   | { readonly type: "asked"; readonly text: string; readonly id?: string }
+  /** Something went wrong, but the call goes on. */
+  | { readonly type: "fault"; readonly text: string }
   | { readonly type: "ended"; readonly text: string }
 
 export interface Call {
@@ -35,8 +37,15 @@ export interface CallRequest {
   readonly history: ReadonlyArray<{ readonly from: Speaker; readonly text: string }>
 }
 
-/** A page to sign in on and the code to type there. Empty when nothing is left to do. */
+/** What the user typed or agreed to. */
+export interface Choice {
+  readonly key?: string
+  /** The account the user saw and agreed to use. */
+  readonly account?: string
+}
+/** What is left to do: agree to an account, or sign in on a page with a code. Empty when nothing is. */
 export interface SignIn {
+  readonly account?: string
   readonly url?: string
   readonly code?: string
 }
@@ -45,7 +54,7 @@ export interface Way {
   /** Ready says which account pays. Failed says what the user must do. */
   readonly check: Effect.Effect<Status>
   /** Calls `done` once this way can be used, which may be after the user has signed in. */
-  readonly turnOn: (done: (status: Status) => Effect.Effect<void, CallError>, key?: string) => Effect.Effect<SignIn, CallError>
+  readonly turnOn: (done: (status: Status) => Effect.Effect<void, CallError>, choice: Choice) => Effect.Effect<SignIn, CallError>
   /** Stop waiting for a sign-in. */
   readonly turnOff: Effect.Effect<void>
   /** Closing the scope hangs up. */
