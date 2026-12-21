@@ -1,6 +1,6 @@
 /** Text to speech with Kokoro, on this computer. */
 import { AutoTokenizer, env, StyleTextToSpeech2Model } from "@huggingface/transformers"
-import { Context, Deferred, Effect, FileSystem, Layer, Ref, Schema, Semaphore } from "effect"
+import { Context, Deferred, Effect, FileSystem, Layer, Ref, Schedule, Schema, Semaphore } from "effect"
 import { KokoroTTS } from "kokoro-js"
 import { join } from "node:path"
 import { config } from "./Config.ts"
@@ -45,12 +45,14 @@ const make = Effect.gen(function*() {
     },
     catch: (cause) => cause
   }).pipe(Effect.tapError((cause) => Effect.logWarning("Kokoro did not load", cause)))
-  yield* load.pipe(
-    // A download that stopped halfway leaves a broken file behind. Fetch it again, once.
-    Effect.catch((cause) =>
-      Effect.flatMap(files.exists(complete), (whole) => whole ? Effect.fail(cause) : Effect.andThen(files.remove(folder, { recursive: true, force: true }), load))
-    ),
+  // Only a load that worked leaves the mark. Without it the files may be half a download, so they are fetched again.
+  // They are never tried first: after one broken file the speech library refuses every other one, until a restart.
+  const fresh = Effect.flatMap(files.exists(complete), (whole) => whole ? Effect.void : files.remove(folder, { recursive: true, force: true }))
+  yield* fresh.pipe(
+    Effect.andThen(load),
+    Effect.retry({ times: 2, schedule: Schedule.spaced("5 seconds") }),
     Effect.tap(() => Effect.ignore(files.writeFileString(complete, ""))),
+    Effect.tapError(() => Effect.ignore(files.remove(complete, { force: true }))),
     Effect.mapError(() => new VoiceError({ message: "The voice did not load, so answers are text only. Check the internet, then run: relay start" })),
     Effect.tap(() => setStatus({ state: "ready", text: "Kokoro · on this computer" })),
     Effect.tapError((error) => setStatus({ state: "failed", text: error.message })),
