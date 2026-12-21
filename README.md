@@ -106,14 +106,23 @@ Stop Relay's access any time in the settings, or in T3 Code under Settings → S
 | Press | What happens |
 |---|---|
 | Face | Choose another bot |
-| Settings | The way to talk, voice, speed, and disconnect T3 Code |
-| Chat bubble | What was just said, and the link to the bot's thread |
+| Settings | The way to talk, voice, speed, [access](#access), and disconnect T3 Code |
+| Chat bubble | What was just said, and the last result with a **Copy** button |
 | Microphone | Hold it to talk. In a live call: mute. |
 | Green or red phone | Call or hang up, with ChatGPT or an API key |
 
-You can also say "stop that", "call Kit" or "hang up", and tell Atlas or Kit "make me a bot that …". If you leave while a
+You can also say "stop that", "call Kit" or "close this call", and tell Atlas or Kit "make me a bot that …". If you leave while a
 bot works, its answer waits behind the chat bubble. In Chrome and Edge the widget floats above your other windows during a
 call.
+
+## Access
+
+Your bots start with "Auto". They then cannot write to threads that have full access, and cannot link computers. To change
+it, open the settings and choose **Access → Full access**. T3 Code asks you once: paste the code, choose **Full access**
+there and approve. After that you can switch back and forth in the settings. A change counts from your next request.
+
+Full access means that a bot can write to and stop every thread and run any command without asking. Bots also read web
+pages, and a bad page can try to trick them. Choose it only if you accept that.
 
 ## More places to use it
 
@@ -158,7 +167,8 @@ To change Relay, clone this repository and run `./setup.sh`, then `pnpm start`. 
 
 ## Safety
 
-- T3 Code enforces the access level you approved. With "Auto", it asks you in T3 Code about anything unusual.
+- T3 Code enforces the [access](#access) you approved. With "Auto", it asks you in T3 Code about anything unusual. With "Full
+  access", it does not ask.
 - The rules tell bots to ask before they send, publish, merge, delete or buy. That is an instruction, not a lock.
 - Relay listens on this computer only and refuses other users of it. Programs that you run yourself can reach it. Never use
   `tailscale funnel`.

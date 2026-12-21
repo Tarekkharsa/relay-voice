@@ -94,6 +94,7 @@ if (small) document.documentElement.className = "floating small"
 let panel = inT3 || small ? null : "bots"
 const show = (wanted) => {
   looking = null
+  pass = null
   panel = panel === wanted ? null : wanted
   if ($("notice").classList.contains("good")) say("")
   render()
@@ -144,9 +145,10 @@ const panels = {
     ]
   },
   said: {
-    data: (who, works, calls) => [who.name, talkOf(who), who.desk?.link, state.busy[who.id], calls],
+    data: (who, works, calls) => [who.name, talkOf(who), state.results[who.id]?.text, who.desk?.link, state.busy[who.id], calls],
     build: (who, works, calls) => [
-      ...talkOf(who).filter(([, text]) => text.trim()).map(([from, text]) => el("p", { className: from, textContent: short(text) })),
+      ...talkOf(who).filter(([, text]) => text.trim() && (text !== state.results[who.id]?.text || resultOf(who).length === 0)).map(([from, text]) => el("p", { className: from, textContent: short(text) })),
+      ...resultOf(who),
       talkOf(who).length === 0 ? el("p", { className: "bot", textContent: `${calls ? "Call" : "Hold the microphone"} and say: “${{ atlas: "What needs my attention?", kit: "Make me a writing coach." }[who.id] ?? "Hi, what can you do?"}”` }) : null,
       state.busy[who.id] ? el("div", { className: "work" }, el("span", { textContent: `${state.busy[who.id]}…` }), el("button", { type: "button", className: "quiet", textContent: "Stop", onclick: () => attempt(() => api("POST", `/api/contacts/${who.id}/stop`)) })) : null,
       who.desk?.link && !inT3 && !small ? el("a", { href: who.desk.link, target: "_blank", rel: "noreferrer", textContent: `Open ${who.name} in T3 Code` }) : null
@@ -154,9 +156,18 @@ const panels = {
   },
   settings: {
     // Only what is shown, so a bot at work never empties a half-typed key.
-    data: (who, works) => [who.id, who.name, who.voice, who.speed, works, state.calls, state.key, ticket, tab(), floating && $("notice").textContent],
+    data: (who, works) => [who.id, who.name, who.voice, who.speed, works, state.calls, state.key, ticket, pass, state.t3.access, tab(), floating && $("notice").textContent],
     build: (who, works) => settings(who, works, tab())
   }
+}
+/** The newest written answer, whole, when there is more of it than the user heard. */
+const resultOf = (who) => {
+  const text = state.results[who.id]?.text ?? "", shown = el("div", { className: "result", textContent: text.replace(/\*\*|`/g, "") })
+  if (text === "" || (short(text) === text.trim() && talkOf(who).some(([, said]) => said === text))) return []
+  const copy = el("button", { type: "button", className: "quiet", textContent: "Copy", onclick: async () => {
+    copy.textContent = await navigator.clipboard.writeText(text).then(() => "Copied", () => "Select the text to copy it")
+  } })
+  return [el("div", { className: "row ends" }, el("small", { textContent: "Last result" }), copy), shown]
 }
 const tab = () => looking ?? state.calls.way ?? "local"
 const talkOf = (who) => {
@@ -168,6 +179,30 @@ const link = (textContent, onclick) => el("button", { type: "button", className:
 const note = (...words) => el("small", {}, ...words)
 /** The way of talking the user is looking at. It counts only once it is turned on. */
 let looking = null
+/** T3 Code's page and the code to paste there, while the user gives the bots more access. */
+let pass = null
+const allow = (access) => attempt(async () => {
+  say("")
+  const { url, code } = await api("POST", "/api/t3", { access })
+  pass = url ? { url, code, copied: !app && code ? await navigator.clipboard.writeText(code).then(() => true, () => false) : false } : null
+})
+const levels = { "approval-required": "Ask first", "auto-accept-edits": "Edit files", auto: "Auto", "full-access": "Full access" }
+const access = () => {
+  const now = pass ? "full-access" : state.t3.access
+  const choice = el("select", { onchange: () => { pass = null; allow(choice.value) } },
+    ...Object.entries(levels).filter(([id]) => id === now || id === "auto" || id === "full-access").map(([value, textContent]) => el("option", { value, textContent })))
+  choice.value = now
+  return [
+    el("label", { className: "row" }, el("span", { textContent: "Access" }), choice),
+    now === "full-access" ? note("With full access, your bots can write to and stop every thread, link computers, and run commands without asking. They also read web pages, so choose it only if you accept that risk.")
+      : note("Your bots cannot write to threads that have full access."),
+    ...(!pass ? [] : app
+      ? [note("T3 Code has to allow this once. Do it in the browser, in these same settings."), el("button", { type: "button", className: "main", textContent: "Open in the browser", onclick: () => app.postMessage({ browser: true }) })]
+      : [
+        note(...(pass.copied ? ["T3 Code has to allow this once. The code is copied: paste it there"] : ["T3 Code has to allow this once. Type this code there: ", el("b", { textContent: pass.code ?? "" })]), ", choose ", el("b", { textContent: "Full access" }), ", then press Approve."),
+        el("a", { className: "main", href: pass.url, textContent: "Open T3 Code" })])
+  ]
+}
 /** OpenAI's page and the code to type there, while the user signs in for the ChatGPT way. */
 let ticket = null
 const pick = (way) => {
@@ -239,6 +274,7 @@ const settings = (who, works, now) => {
     live && way === "chatgpt" ? null : el("label", { className: "row" }, el("span", { textContent: "Voice" }), voice),
     el("label", { className: "row" }, el("span", { textContent: "Speed" }), speed, shown),
     el("hr"),
+    ...(works ? access() : []),
     el("div", { className: "row ends" },
       works ? link("Disconnect T3 Code", () => confirm("Disconnect T3 Code? Your bots keep their threads but can only talk.") && attempt(() => api("DELETE", "/api/t3"))) : app ? link("Connect T3 Code", () => app.postMessage({ browser: true })) : null,
       ["atlas", "kit"].includes(who.id) ? null : link(`Remove ${who.name}`, () => confirm(`Remove ${who.name}? The thread moves to Settled in T3 Code.`) && attempt(() => api("DELETE", `/api/contacts/${who.id}`))))
@@ -366,7 +402,7 @@ $("chat").onclick = () => state && show("said")
 $("gear").onclick = () => state && show("settings")
 /** T3 Code asks for a one-time code. Relay makes it and copies it, so the user only pastes it and approves. */
 $("setup").querySelector("button").onclick = () => attempt(async () => {
-  const { url, code } = await api("POST", "/api/t3")
+  const { url, code } = await api("POST", "/api/t3", {})
   if (!code) return location.assign(url)
   const copied = await navigator.clipboard.writeText(code).then(() => true, () => false)
   $("setup").replaceChildren(

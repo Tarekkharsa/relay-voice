@@ -22,7 +22,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "thread/realtime/appendText") {
     const asked = params.text.replace("[Relay] ", "")
     const said = (role, text) => send({ method: "thread/realtime/transcript/done", params: { role, text } })
-    if (asked === "tool") send({ method: "item/started", params: { item: { type: "commandExecution" } } })
+    const item = (text) => send({ method: "thread/realtime/itemAdded", params: { item: { type: "handoff_request", input_transcript: text } } })
+    const words = (delta) => send({ method: "thread/realtime/transcript/delta", params: { role: "user", delta } })
+    if (asked.startsWith("The user is on the line")) return
+    if (asked === "early") {
+      // As ChatGPT really does it: a piece of the sentence first, the rest later, and then the same words again.
+      words("I need you to set"); item("I need"); words("tle that one.")
+      setTimeout(() => { said("user", "I need you to settle that one."); item("settle that one") }, 200)
+    } else if (asked === "slow") {
+      words("Look it"); item("Look it")
+      setTimeout(() => said("user", "Look it up. Quickly."), 2300)
+    } else if (asked === "tool") send({ method: "item/started", params: { item: { type: "commandExecution" } } })
     else if (asked === "handover") send({ method: "thread/realtime/itemAdded", params: { item: { type: "handoff_request", input_transcript: "Fix it" } } })
     else { said("user", " Hi.Bye. "); said("assistant", `${params.role} ${params.text} ${process.env.OPENAI_API_KEY}`) }
   }

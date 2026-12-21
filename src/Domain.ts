@@ -8,6 +8,10 @@ export type BrainId = typeof BrainId.Type
 export const LiveWay = Schema.Literals(["chatgpt", "openai"])
 export type LiveWay = typeof LiveWay.Type
 
+/** What a bot may do in T3 Code, from least to most. The words are T3 Code's own. */
+export const Access = Schema.Literals(["approval-required", "auto-accept-edits", "auto", "full-access"])
+export type Access = typeof Access.Type
+
 /** A bot's own thread in T3 Code, where it works with real tools. */
 export const Desk = Schema.Struct({
   threadId: Schema.String,
@@ -15,7 +19,9 @@ export const Desk = Schema.Struct({
   /** The last answer Relay has already passed on. */
   heard: Schema.String,
   /** Who the bot was told to be. When this changes, Relay tells it again. */
-  about: Schema.String
+  about: Schema.String,
+  /** The access it was started with, which cannot change later. A missing one is "auto". */
+  access: Schema.optionalKey(Access)
 })
 export type Desk = typeof Desk.Type
 

@@ -39,19 +39,21 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
         return {
           contacts,
           latest: Object.fromEntries(messages.map((m) => [m.contactId, m])),
+          results: Object.fromEntries(messages.filter((m) => m.kind === "work").map((m) => [m.contactId, m])),
           voices: voices.map((v) => ({ ...v })),
           ears: yield* ears.status,
           voice: yield* voice.status,
           calls: yield* calls.status,
           ...(key === undefined ? {} : { key }),
           busy: yield* relay.busy,
-          t3: yield* t3.status
+          t3: { ...(yield* t3.status), access: yield* t3.access }
         }
       }),
     change: ({ params, payload }) => relay.change(params.id, payload).pipe(Effect.mapError(refuse)),
     remove: ({ params }) => relay.remove(params.id).pipe(Effect.mapError(refuse)),
     stop: ({ params }) => relay.stop(params.id).pipe(Effect.mapError(refuse)),
-    connect: Effect.fn(function*({ request }) {
+    connect: Effect.fn(function*({ payload: { access }, request }) {
+      if (access !== undefined && (yield* t3.status).state === "ready" && (yield* t3.allow(access).pipe(Effect.mapError(refuse)))) return {}
       // T3 sends the browser back to where it is now. "localhost" does not prove the browser is on this computer:
       // T3 Code and ssh can forward the port to a laptop, which may run a T3 Code of its own. So the address that
       // means this computer everywhere comes first.
@@ -64,7 +66,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
       const url = yield* Effect.firstSuccessOf(
         addresses.map((address) => t3.signIn({ t3: address, relay: `${isHere(host) ? "http" : "https"}://${host}` }))
       ).pipe(Effect.mapError(refuse))
-      const code = yield* t3.code
+      const code = yield* t3.code(access ?? "auto")
       return { url, ...(code === undefined ? {} : { code }) }
     }),
     disconnect: () => t3.signOut,

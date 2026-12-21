@@ -24,3 +24,6 @@ test("a bot can open a thread in T3 Code, and nothing else", () => {
   assert.equal(Reply.split("Ok. <open>https://app.t3.codes/threads/env-1/mcp%3Aab-2?prompt=x</open>").open, address)
   assert.equal(Reply.split("Ok. <open>https://evil.test/</open>").open, undefined)
 })
+test("a desk can end the call", () => {
+  assert.deepEqual(Reply.split("Bye, talk soon!\n\n<hangup/>"), { shown: "Bye, talk soon!", spoken: "Bye, talk soon!", bots: [], broken: false, hangup: true })
+})

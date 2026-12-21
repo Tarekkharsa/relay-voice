@@ -7,7 +7,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { config } from "./Config.ts"
-import type { Contact, Desk } from "./Domain.ts"
+import type { Access, Contact, Desk } from "./Domain.ts"
 import { Store, type StoreError } from "./Store.ts"
 import { T3, T3Error } from "./T3.ts"
 
@@ -88,6 +88,12 @@ const Read = Schema.Struct({
   }))
 })
 
+/** Said once, because a desk keeps the access it was started with. */
+const reach = (access: Access) =>
+  access === "full-access"
+    ? "The user gave you full access: you can write to, stop and organize every thread, and link computers."
+    : "Your access is limited: you cannot write to, stop or organize a thread that has full access, and you cannot link computers. Never say you did."
+
 const over = (status: string) => ["completed", "failed", "interrupted", "cancelled", "rolled_back"].includes(status)
 /**
  * T3 Code's own "Snooze → Indefinitely": the thread works on out of sight, and comes back when it has a question,
@@ -153,6 +159,8 @@ const make = Effect.gen(function*() {
   // -------------------------------------------------------------------------------------- one bot
   /** A desk is where a bot works, not something the user asked for, so it stays out of their list of threads. */
   const hide = (threadId: string) => t3.tool("t3_thread_organize", { threadId, ...outOfSight }, Schema.Unknown).pipe(Effect.ignore)
+  const retire = ({ desk }: Contact) =>
+    desk === undefined ? Effect.void : t3.tool("t3_thread_organize", { threadId: desk.threadId, action: "settle" }, Schema.Unknown).pipe(Effect.ignore)
   const start = Effect.fnUntraced(function*(who: Contact, { about, before }: Brief, text: string) {
     const projectId = yield* office
     // An older T3 Code may not have this tool. Then the bot's own kind is the best guess.
@@ -163,14 +171,15 @@ const make = Effect.gen(function*() {
     if (model === undefined) return yield* new T3Error({ why: "refused", message: "Your bots need Claude or Codex. Sign in to one of them in T3 Code, then ask again." })
     const folder = join("bots", folderOf(who))
     yield* files.makeDirectory(join(config.home, folder), { recursive: true }).pipe(Effect.ignore)
+    const access = yield* t3.access
     const sent = yield* t3.tool("t3_thread_launch", {
       projectId,
       title: `${who.name} (Relay)`,
-      runtimeMode: "auto",
+      runtimeMode: access,
       modelSelection: model,
-      message: `${about}\n\n${before}Your own folder is ${folder}/. Read ${folder}/MEMORY.md first if it exists.\n\n---\n\n${text}`
+      message: `${about}\n\n${before}${reach(access)}\n\nYour own folder is ${folder}/. Read ${folder}/MEMORY.md first if it exists.\n\n---\n\n${text}`
     }, Sent)
-    yield* setDesk(who.id, () => ({ threadId: sent.threadId, link: sent.link ?? "", heard: "", about: fingerprint(about) }))
+    yield* setDesk(who.id, () => ({ threadId: sent.threadId, link: sent.link ?? "", heard: "", about: fingerprint(about), access }))
     yield* hide(sent.threadId)
     return sent.runId
   })
@@ -198,11 +207,14 @@ const make = Effect.gen(function*() {
       // One at a time for each bot, so two quick requests cannot open two desks.
       const run = yield* Effect.uninterruptible(Effect.gen(function*() {
         const who = (yield* contact(from.id)) ?? from
-        const runId = yield* who.desk === undefined
+        // T3 Code never changes the access of a thread for Relay, so the bot moves to a new one. Work goes first.
+        const moves = who.desk !== undefined && (who.desk.access ?? "auto") !== (yield* t3.access) && (yield* Ref.get(busy))[from.id] === undefined
+        if (moves) yield* retire(who)
+        const runId = yield* who.desk === undefined || moves
           ? start(who, brief, text)
           : send(who, who.desk, brief, text).pipe(
-            // The user deleted the thread in T3 Code. The bot gets a new one.
-            Effect.catchIf((e) => e._tag === "T3Error" && /no longer available|not found/i.test(e.message), () => start(who, brief, text))
+            // The user deleted the thread in T3 Code, or gave it more access than Relay has. The bot gets a new one.
+            Effect.catchIf((e) => e._tag === "T3Error" && /no longer available|not found|above this caller/i.test(e.message), () => start(who, brief, text))
           )
         if (awaited.has(runId)) return undefined
         awaited.add(runId)
@@ -278,8 +290,7 @@ const make = Effect.gen(function*() {
       const desk = (yield* contact(who.id))?.desk
       if (desk !== undefined) yield* t3.tool("t3_thread_interrupt", { threadId: desk.threadId, stop: true }, Schema.Unknown)
     }),
-    retire: ({ desk }) =>
-      desk === undefined ? Effect.void : t3.tool("t3_thread_organize", { threadId: desk.threadId, action: "settle" }, Schema.Unknown).pipe(Effect.ignore),
+    retire,
     letters: Queue.take(letters)
   })
 })

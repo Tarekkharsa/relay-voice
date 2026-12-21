@@ -1,7 +1,7 @@
 /** Everything another program can ask Relay to do. The OpenAPI file and the handlers both come from this. */
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { Contact, LiveWay, Message } from "./Domain.ts"
+import { Access, Contact, LiveWay, Message } from "./Domain.ts"
 import { Status } from "./Status.ts"
 
 export class Refused extends Schema.TaggedError<Refused>()("Refused", { message: Schema.String }) {}
@@ -11,6 +11,8 @@ export const Snapshot = Schema.Struct({
   contacts: Schema.Array(Contact),
   /** The newest message of each bot, by contact id. The whole story is in the bot's T3 Code thread. */
   latest: Schema.Record(Schema.String, Message),
+  /** The newest written result of each bot, by contact id. */
+  results: Schema.Record(Schema.String, Message),
   /** What each busy bot is doing right now, by contact id. */
   busy: Schema.Record(Schema.String, Schema.String),
   voices: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
@@ -20,7 +22,7 @@ export const Snapshot = Schema.Struct({
   key: Schema.optionalKey(Schema.String),
   ears: Status,
   voice: Status,
-  t3: Status
+  t3: Schema.Struct({ ...Status.fields, access: Access })
 })
 
 const id = { id: Schema.String }
@@ -37,8 +39,15 @@ export class Api extends HttpApi.make("relay").add(
     HttpApiEndpoint.delete("remove", "/api/contacts/:id", { params: id, error: refused }),
     /** Stop what a bot is working on, and its helpers. */
     HttpApiEndpoint.post("stop", "/api/contacts/:id/stop", { params: id, error: refused }),
-    /** Relay's own sign-in to T3 Code: its page, where the user decides, and a code to paste there. */
-    HttpApiEndpoint.post("connect", "/api/t3", { success: Schema.Struct({ url: Schema.String, code: Schema.optionalKey(Schema.String) }), error: refused }),
+    /**
+     * Relay's own sign-in to T3 Code: its page, where the user decides, and a code to paste there. With `access`, this
+     * changes what the bots may do. No page in the answer means it is done, because T3 Code allowed that much before.
+     */
+    HttpApiEndpoint.post("connect", "/api/t3", {
+      payload: Schema.Struct({ access: Schema.optionalKey(Access) }),
+      success: Schema.Struct({ url: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String) }),
+      error: refused
+    }),
     HttpApiEndpoint.delete("disconnect", "/api/t3"),
     /**
      * Live voice. For ChatGPT, the first answer is the account that Codex uses. Send it back to agree. When Codex has

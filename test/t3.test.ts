@@ -15,7 +15,8 @@ process.env.RELAY_T3 = join(import.meta.dirname, "fake-t3.mjs")
 
 // Stands in for T3 Code's sign-in and tool server.
 const body = async (request: IncomingMessage) => { let text = ""; for await (const chunk of request) text += chunk; return text }
-let challenge = "", session = 0, revoked = false, toolCalls = 0
+let challenge = "", session = 0, revoked = false, toolCalls = 0, mode = "auto"
+const ended: Array<string | null> = []
 const server = createServer(async (request, response) => {
   const text = await body(request)
   const reply = (status: number, value: unknown, headers = {}) => response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(value))
@@ -25,11 +26,13 @@ const server = createServer(async (request, response) => {
     const right = createHash("sha256").update(form.get("code_verifier")!).digest("base64url") === challenge && form.get("code") === "good"
     return right ? reply(200, { access_token: "secret", token_type: "Bearer", expires_in: 100 }) : reply(400, { error: "invalid_grant" })
   }
+  if (request.url === "/oauth/mcp/revoke") { ended.push(new URLSearchParams(text).get("token")); return reply(200, {}) }
   if (request.headers.authorization !== "Bearer secret" || revoked) return reply(401, {})
   const { id, method, params } = JSON.parse(text)
   if (method === "initialize") return reply(200, { jsonrpc: "2.0", id, result: {} }, { "mcp-session-id": `s${++session}` })
   if (request.headers["mcp-session-id"] !== `s${session}`) return reply(404, {})
   toolCalls++
+  if (params.name === "orchestrator_capabilities") return reply(200, { jsonrpc: "2.0", id, result: { structuredContent: { runtimeMode: mode } } })
   return params.name === "bad"
     ? reply(200, { jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: "{\"message\":\"Not allowed.\"}" }] } })
     : reply(200, { jsonrpc: "2.0", id, result: { structuredContent: { ok: params.arguments.value } } })
@@ -49,7 +52,8 @@ test("the sign-in is Relay's own, works once, and survives a restart of either s
     Effect.gen(function*() {
       assert.equal((yield* t3.status).state, "failed")
       yield* Effect.promise(() => mkdir(config.emptyDir, { recursive: true }))
-      assert.equal(yield* t3.code, "CODE")
+      assert.equal(yield* t3.code("auto"), "CODE")
+      assert.equal(yield* t3.code("full-access"), "FULL")
       const start = Effect.map(t3.signIn({ t3: base, relay: "http://localhost:4820" }), (page) => new URL(page).searchParams)
       const page = yield* start
       assert.equal(page.get("redirect_uri"), "http://localhost:4820/t3/back")
@@ -61,10 +65,24 @@ test("the sign-in is Relay's own, works once, and survives a restart of either s
       yield* t3.signedIn({ code: "good", state: again.get("state")! })
       assert.equal((yield* t3.status).state, "ready")
       assert.equal(statSync(config.t3KeyFile).mode & 0o777, 0o600)
+
+      // T3 Code decides how much Relay may do. Below that the user can switch freely, above it they approve again.
+      assert.equal(yield* t3.access, "auto")
+      assert.equal(yield* t3.allow("full-access"), false)
+      mode = "full-access"
+      const more = yield* start
+      challenge = more.get("code_challenge")!
+      yield* t3.signedIn({ code: "good", state: more.get("state")! })
+      assert.deepEqual(ended, ["secret"]) // the old sign-in
+      assert.equal(yield* t3.access, "full-access")
+      assert.equal(yield* t3.allow("auto"), true)
+      assert.equal(yield* t3.access, "auto")
+      assert.equal(yield* t3.allow("full-access"), true)
     }))
   await run((t3) =>
     Effect.gen(function*() {
       assert.deepEqual(yield* t3.tool("good", { value: 1 }, Ok), { ok: 1 })
+      assert.equal(yield* t3.access, "full-access")
       session++ // T3 restarted
       toolCalls = 0
       assert.deepEqual(yield* t3.tool("good", { value: 2 }, Ok), { ok: 2 })

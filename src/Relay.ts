@@ -1,7 +1,7 @@
 /** The core: bots and calls. It knows no vendor names beyond the two brain ids. */
 import { Context, DateTime, Deferred, Effect, Layer, Option, Queue, Ref, Schema, Stream } from "effect"
 import { type Call, Calls } from "./Calls.ts"
-import { type Command, hear } from "./Commands.ts"
+import { type Command, hear, isSmall } from "./Commands.ts"
 import { config } from "./Config.ts"
 import type { CallEvent, Contact, ContactDraft, Saved, TurnEvent } from "./Domain.ts"
 import { Ears } from "./Ears.ts"
@@ -40,11 +40,14 @@ export class Relay extends Context.Service<Relay, {
 }>()("relay/Relay") {}
 
 const remembered = 30
+const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
 const now = Effect.map(DateTime.now, DateTime.formatIso)
 const newId = Effect.sync(() => crypto.randomUUID())
 const gone = new RelayError({ message: "That bot no longer exists." })
 const notConnected = new RelayError({ message: "Connect T3 Code first. That is where the bots work." })
 
+/** The rest of an answer, so the voice can explain a result without asking the desk again. */
+const moreOf = ({ shown }: Reply.Answer) => quote(shown.split(/\n\s*\n/).slice(1).join("\n").slice(0, 1500))
 /** Nobody on a call, and no thread, can close the block it is quoted in. */
 const quote = (text: string) => text.replaceAll("<", "‹")
 
@@ -52,7 +55,8 @@ const quote = (text: string) => text.replaceAll("<", "‹")
 interface Line {
   readonly who: Contact
   readonly say: Call["say"]
-  readonly taken: Deferred.Deferred<void>
+  /** Ends the call, and says why. */
+  readonly over: Deferred.Deferred<string>
 }
 
 const make = Effect.gen(function*() {
@@ -136,12 +140,13 @@ const make = Effect.gen(function*() {
   yield* Effect.gen(function*() {
     const letter = yield* team.letters
     const who = yield* contact(letter.contactId)
-    const { spoken } = yield* receive(who, Reply.split(letter.text))
+    const answer = Reply.split(letter.text)
+    const { spoken } = yield* receive(who, answer)
     const now = yield* Ref.get(line)
     if (now === undefined) return
-    yield* now.say(now.who.id === who.id
-      ? `You just finished something. The result: ${quote(spoken)}`
-      : `${who.name} just finished something: ${quote(spoken.slice(0, 200))} The user can say "call ${who.name}" to hear more.`)
+    yield* now.who.id === who.id
+      ? now.say(`You just finished something. The result: ${quote(spoken)}`, undefined, moreOf(answer))
+      : now.say(`${who.name} just finished something: ${quote(spoken.slice(0, 200))} The user can say "call ${who.name}" to hear more.`)
   }).pipe(Effect.catch((error) => Effect.logWarning(error.message)), Effect.forever, Effect.forkScoped)
 
   const command = Effect.fnUntraced(function*(who: Contact, words: string) {
@@ -202,10 +207,10 @@ const make = Effect.gen(function*() {
         })
 
         // One call at a time, like a phone. A new one takes the line from the old one.
-        const taken = yield* Deferred.make<void>()
-        const mine: Line = { who, say: phone.say, taken }
+        const over = yield* Deferred.make<string>()
+        const mine: Line = { who, say: phone.say, over }
         const before = yield* Ref.getAndSet(line, mine)
-        if (before !== undefined) yield* Deferred.succeed(before.taken, undefined)
+        if (before !== undefined) yield* Deferred.succeed(before.over, "The call moved to another bot or window.")
 
         // Words still being spoken when the call ends are kept too.
         const unfinished = { you: "", bot: "" }
@@ -226,32 +231,50 @@ const make = Effect.gen(function*() {
         // A regular tick lets the server notice a browser that went away without saying so.
         yield* Queue.offer(out, { type: "tick" }).pipe(Effect.delay("10 seconds"), Effect.forever, Effect.forkScoped)
 
-        const obey = Effect.fnUntraced(function*(wanted: Command) {
+        /** The last thing Relay did by itself. The voice often hands the same words over as well. */
+        let done = { words: "", at: 0 }
+        const didAlready = (words: string) => Date.now() - done.at < 10_000 && letters(words).endsWith(done.words)
+        const obey = Effect.fnUntraced(function*(wanted: Command, words: string) {
+          if (didAlready(words)) return
+          done = { words: letters(words), at: Date.now() }
           if (wanted.type === "call") {
             yield* Effect.sleep("900 millis") // room for "Putting you through"
             return yield* Queue.offer(out, { type: "transfer", contactId: wanted.contactId })
           }
           if (wanted.type === "hangup") {
             yield* Effect.sleep("2500 millis") // room for "Bye"
-            return yield* Queue.offer(out, { type: "ended", text: "" }).pipe(Effect.andThen(Deferred.succeed(taken, undefined)))
+            return yield* Deferred.succeed(over, "")
           }
           yield* team.stop(who)
           yield* phone.note("Your desk has stopped.")
         }, Effect.catch((error) => phone.say(`That did not work: ${error.message}`)))
 
+        let result = "", jobs = 0
         /** The bot talks on while its desk works. Later words join that work instead of waiting for it. */
         const toDesk = Effect.fnUntraced(function*(request: string, id?: string) {
+          if (request !== "" && didAlready(request)) return
           const meant = yield* command(who, request)
-          if (meant !== undefined) return yield* obey(meant)
+          if (meant !== undefined) return yield* obey(meant, request)
+          // "Okay" is a request only when it answers a question.
+          const asking = heard.slice(-6).some((line) => !line.startsWith("User:") && line.includes("?"))
+          if (request === "" || (isSmall(request) && !asking)) {
+            return yield* phone.note(
+              jobs > 0 || (yield* team.busy)[who.id] !== undefined ? "Your desk has that already and still works on it. Do not hand it over again. The result is coming."
+                : result !== "" ? `Your desk has nothing new to do. Its last result was: ${result} If you told the user already, just go on talking. If not, tell them now. If they want something else, ask them to say it again.`
+                : "The user asked for nothing new. If you did not understand them, ask them to say it again.", id)
+          }
           yield* Queue.offer(out, { type: "working", on: true })
           const context = `${about === "" ? "" : `<thread>\n${about}\n</thread>\n\n`}<call>\n${quote(heard.slice(-8).join("\n"))}\n</call>`
-          const answer = yield* askDesk(who, `${context}\n\nThe user is on the phone and wants this now: ${request}`)
+          jobs++
+          const answer = yield* askDesk(who, `${context}\n\nThe user is on the phone and wants this now: ${request}`).pipe(Effect.ensuring(Effect.sync(() => { jobs-- })))
           if (answer === undefined) return yield* phone.note("Your desk has that too now. Keep talking; the result is still coming.", id)
           const { bots, spoken } = yield* receive(who, answer)
           for (const contact of bots) yield* Queue.offer(out, { type: "created", contact })
           if (answer.open !== undefined) yield* Queue.offer(out, { type: "open", address: answer.open })
           yield* Queue.offerAll(out, [{ type: "working", on: false }, { type: "work" }])
-          yield* phone.say(`The result: ${quote(spoken)}`, id)
+          result = quote(spoken)
+          yield* phone.say(`The result: ${result}`, id, moreOf(answer))
+          if (answer.hangup) yield* Effect.andThen(Effect.sleep("2 seconds"), obey({ type: "hangup" }, request))
         }, (effect, _, id) =>
           effect.pipe(Effect.catch((error) =>
             Queue.offerAll(out, [{ type: "working", on: false }, { type: "fault", text: error.message }]).pipe(
@@ -265,7 +288,7 @@ const make = Effect.gen(function*() {
               duration: `${config.quietMinutes} minutes`,
               orElse: () => Effect.succeed({ type: "ended" as const, text: `Relay hung up after ${config.quietMinutes} quiet minutes.` })
             }),
-            Effect.raceFirst(Deferred.await(taken).pipe(Effect.as({ type: "ended" as const, text: "The call moved to another bot or window." })))
+            Effect.raceFirst(Effect.map(Deferred.await(over), (text) => ({ type: "ended" as const, text })))
           )
           if (news.type === "asked") {
             yield* toDesk(news.text, news.id).pipe(Effect.forkScoped)
@@ -280,7 +303,7 @@ const make = Effect.gen(function*() {
           }
           yield* keep(news.from, news.text)
           const wanted = news.from === "you" ? yield* command(who, news.text) : undefined
-          if (wanted !== undefined) yield* obey(wanted).pipe(Effect.forkScoped)
+          if (wanted !== undefined) yield* obey(wanted, news.text).pipe(Effect.forkScoped)
         }
       }).pipe(
         Effect.scoped,

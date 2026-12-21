@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import type { Access } from "../src/Domain.ts"
 
 const dir = mkdtempSync(join(tmpdir(), "relay-team-"))
 process.env.RELAY_FILE = join(dir, "relay.json")
@@ -56,9 +57,11 @@ const fakeT3 = () => {
     }
     return {}
   })
+  let access: Access = "auto"
   const service = T3.of({
+    access: Effect.sync(() => access), allow: (wanted) => Effect.sync(() => { access = wanted; return true }),
     status: Effect.succeed({ state: "ready", text: "" }),
-    signIn: () => Effect.die("no"), signedIn: () => Effect.die("no"), signOut: Effect.void, code: Effect.succeed(undefined),
+    signIn: () => Effect.die("no"), signedIn: () => Effect.die("no"), signOut: Effect.void, code: () => Effect.succeed(undefined),
     tool: (name, args, schema) => Effect.flatMap(answer(name, args), (value) => Effect.orDie(Schema.decodeUnknownEffect(schema)(value)))
   })
   return { service, calls, finish, run, lose: () => { gone = true }, named: (name: string) => calls.filter((c) => c.name === name) }
@@ -110,6 +113,31 @@ test("a bot gets one lasting desk, takes new words into its work, and late answe
   fake.run("t1")
   fake.finish("t1", "The helpers are done.")
   await run(fake, (team) => Effect.map(team.letters, (letter) => assert.equal(letter.text, "The helpers are done.")))
+})
+
+test("a bot moves to a new desk when the user changes its access", async () => {
+  const fake = fakeT3()
+  await run(fake, (team, store) =>
+    Effect.gen(function*() {
+      yield* store.modify((s) => [undefined, { ...s, contacts: s.contacts.map(({ desk: _, ...c }) => c) }])
+      const kit = Effect.map(store.get, ({ contacts }) => contacts.find((c) => c.id === "kit")!)
+      const ask = Effect.fnUntraced(function*(thread: string, text: string) {
+        const asked = yield* Effect.forkChild(team.ask(yield* kit, { ...brief, before: "We spoke." }, text))
+        while ((yield* kit).desk?.threadId !== thread || !fake.calls.some((c) => c.args.message?.endsWith(text))) yield* Effect.sleep("5 millis")
+        yield* Effect.sleep("20 millis")
+        fake.finish(thread, "Done.")
+        yield* Fiber.join(asked)
+      })
+      yield* ask("t1", "One")
+      yield* fake.service.allow("full-access")
+      yield* ask("t2", "Two")
+      yield* ask("t2", "Three")
+      const launched = fake.named("t3_thread_launch").map((c) => c.args)
+      assert.deepEqual(launched.map((a) => a.runtimeMode), ["auto", "full-access"])
+      assert.match(launched[1]!.message, /We spoke\./)
+      assert.deepEqual(fake.named("t3_thread_organize").filter((c) => c.args.action === "settle").map((c) => c.args.threadId), ["t1"])
+      assert.equal((yield* kit).desk!.access, "full-access")
+    }))
 })
 
 test("a desk the user deleted is replaced, and a failed one says so", async () => {

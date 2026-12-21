@@ -1,6 +1,7 @@
 /**
  * The few things a user can do by just saying them. Relay checks the user's own words here, without any AI,
- * so a bot or a web page can never do them in the user's name. When in doubt, the answer is no.
+ * so a bot or a web page can never do them in the user's name. When in doubt, the answer is no. Then the bot's desk
+ * hears the words, and it may only end the call.
  */
 import type { Contact } from "./Domain.ts"
 
@@ -13,10 +14,17 @@ const small = "um|uh|uhm|so|and|ok|okay|yes|yeah|yep|sure|alright|all right|righ
 const doubt = /\b(don't|dont|do not|not|no|never|wait|stop|why|can't|cannot|didn't|won't|if|when|once|after|before|until|first|but|change|instead)\b/
 const polite = "((can|could|will|would) you )?((go ahead|let's|lets|you can|i want you to|i'd like you to)( and)? )?"
 const stop = /^((you can|please) )?(stop|cancel|drop|forget) (it|that|this|the work|working|working on (it|that|this))$|^never ?mind$/
-const hangup = /^((you can|let's|please) )?(hang up|end the call|end call|put down the phone|put the phone down|goodbye|good bye|bye|bye bye)$/
-/** Clear enough anywhere in what was said: "Okay, let's end this call now, then we'll see." */
-const endCall = /^((ok|okay|um|uh|so|please|can you|you can|let's|lets|just) )*(end|finish|stop) (this|the|our) (call|phone call)( now| please| here)?$/
+const bye = /^(goodbye|good bye|bye|bye bye)$/
+/** Clear enough anywhere in what was said: "Okay, you can close this call. I will come back later." */
+const endCall = new RegExp(
+  `^((${small}|never mind|can you|could you|will you|would you|you can|you could|you may|we can|let's|lets|i want to|i want you to|i need you to|i'd like to|i'd like you to|go ahead) )*` +
+  "((end|finish|stop|close|drop|leave|cut|quit|disconnect|terminate|hang up)( (this|the|our|my))? (call|phone call|phone)|hang up|put down the phone|put the phone down)" +
+  "( (now|please|here|for me|for now|thanks|thank you|then))*( (i|i'll|we|we'll|see you|talk to you) .*)?$"
+)
 const call = new RegExp(`^${polite}(i want to |i'd like to |let me |let's )?(call|get|get me|interview|talk to|talk with|speak to|speak with|switch to|switch me to|put me through to|connect me to|connect me with) (.+)$`)
+
+/** Words that ask for nothing: "Okay", "Hurry up", "Mm-hmm". They can still answer a question. */
+export const isSmall = (words: string) => new RegExp(`^((${small}|mm|hm|hmm|mhm|mm hmm|uh huh|wait|hurry up|hello|go on|correct|exactly)( |$))*$`).test(plain(words))
 
 const plain = (text: string) => text.toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim()
 
@@ -37,7 +45,7 @@ export const hear = (words: string, now: {
   while (filler.test(last)) last = last.replace(filler, "")
 
   if (now.busy && stop.test(last)) return { type: "stop" }
-  if (hangup.test(last) || words.split(/[.!?,;—]+/).some((part) => endCall.test(plain(part)))) return { type: "hangup" }
+  if (bye.test(last) || words.split(/[.!?,;—]+/).some((part) => endCall.test(plain(part)))) return { type: "hangup" }
   const name = doubt.test(all) ? undefined : call.exec(last)?.at(-1)
   if (name === undefined) return undefined
   const found = /^(her|him|them|it|the new (one|bot))$/.test(name) ? now.newest : now.contacts.find((c) => names(c).includes(name))

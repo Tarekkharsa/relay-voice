@@ -53,7 +53,25 @@ test("a ChatGPT call connects, passes words on, and never sees a paid API key", 
       assert.deepEqual(yield* call.next, { type: "line", from: "you", text: "Hi. Bye." })
       assert.deepEqual(yield* call.next, { type: "line", from: "bot", text: "developer [Relay] hi undefined" })
       yield* call.note("handover")
-      assert.deepEqual(yield* call.next, { type: "asked", text: "Fix it" })
+      assert.deepEqual(yield* call.next, { type: "asked", text: "Hi. Bye. Fix it" })
+      const heard = Effect.gen(function*() {
+        while (true) {
+          const news = yield* call.next
+          if (news.type !== "words") return news
+        }
+      })
+      yield* call.note("early")
+      assert.deepEqual(yield* heard, { type: "line", from: "you", text: "I need you to settle that one." })
+      assert.deepEqual(yield* heard, { type: "asked", text: "I need you to settle that one." })
+      yield* call.note("handover")
+      assert.deepEqual(yield* heard, { type: "asked", text: "Fix it" })
+      yield* call.note("slow") // the sentence ends after Relay stopped waiting for it
+      assert.deepEqual(yield* heard, { type: "asked", text: "Look it" })
+      assert.deepEqual(yield* heard, { type: "line", from: "you", text: "Look it up. Quickly." })
+      yield* call.note("handover")
+      assert.deepEqual(yield* heard, { type: "asked", text: "up. Quickly. Fix it" })
+      yield* call.note("handover")
+      assert.deepEqual(yield* heard, { type: "asked", text: "" })
       yield* call.note("tool")
       assert.match(JSON.stringify(yield* call.next), /tried to use a tool, so Relay ended/)
     }))
@@ -153,8 +171,7 @@ test("an OpenAI call turns loose words into lines, hands work over, and ends at 
         assert.deepEqual(yield* lines, { type: "asked", id: "late", text: "Stop that." })
         clearInterval(sound)
         openai.send({ type: "session.delegation.created", delegation: { id: "empty", target: "client" } })
-        while (openai.heard.length < 1) yield* Effect.sleep("20 millis")
-        assert.match(openai.heard.shift().content, /Nothing new was asked/)
+        assert.deepEqual(yield* lines, { type: "asked", id: "empty", text: "" })
         openai.send({ type: "error", error: { message: "No access." } })
         assert.deepEqual(yield* lines, { type: "fault", text: "OpenAI: No access." })
         yield* call.say("Sunny.", "job")

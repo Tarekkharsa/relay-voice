@@ -7,6 +7,7 @@ import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/h
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createHash, randomBytes } from "node:crypto"
 import { config } from "./Config.ts"
+import { Access } from "./Domain.ts"
 import type { Status } from "./Status.ts"
 
 export class T3Error extends Schema.TaggedError<T3Error>()("T3Error", {
@@ -17,10 +18,14 @@ export class T3Error extends Schema.TaggedError<T3Error>()("T3Error", {
 
 export class T3 extends Context.Service<T3, {
   readonly status: Effect.Effect<Status>
+  /** What Relay's bots may do. */
+  readonly access: Effect.Effect<Access>
+  /** Change that. The answer is false when T3 Code never allowed this much, and the user has to approve it there first. */
+  readonly allow: (wanted: Access) => Effect.Effect<boolean, T3Error>
   /** The page where the user approves Relay. `t3` and `relay` are the addresses the user's browser can open. */
   readonly signIn: (at: { readonly t3: string; readonly relay: string }) => Effect.Effect<string, T3Error>
   /** A code for that page, good once and for ten minutes, or nothing. The user still approves there. */
-  readonly code: Effect.Effect<string | undefined>
+  readonly code: (wanted: Access) => Effect.Effect<string | undefined>
   /** T3 sends the browser back here after the user approved. */
   readonly signedIn: (back: { readonly code: string; readonly state: string }) => Effect.Effect<void, T3Error>
   readonly signOut: Effect.Effect<void>
@@ -31,7 +36,17 @@ export class T3 extends Context.Service<T3, {
   ) => Effect.Effect<S["Type"], T3Error>
 }>()("relay/T3") {}
 
-const Key = Schema.Struct({ base: Schema.String, clientId: Schema.String, token: Schema.String, until: Schema.Number })
+const Key = Schema.Struct({
+  base: Schema.String,
+  clientId: Schema.String,
+  token: Schema.String,
+  until: Schema.Number,
+  /** The most this key may do, as the user approved it, and what the user wants to use of that. */
+  most: Schema.optionalKey(Access),
+  access: Schema.optionalKey(Access)
+})
+const Allowed = Schema.Struct({ runtimeMode: Access })
+const rank = (access: Access) => Access.literals.indexOf(access)
 const Code = Schema.fromJsonString(Schema.Struct({ credential: Schema.String }))
 const KeyJson = Schema.fromJsonString(Key)
 const Registered = Schema.fromJsonString(Schema.Struct({ client_id: Schema.String }))
@@ -59,6 +74,13 @@ const make = Effect.gen(function*() {
   const key = yield* Ref.make(
     yield* files.readFileString(config.t3KeyFile).pipe(Effect.flatMap(Schema.decodeEffect(KeyJson)), Effect.option)
   )
+  const keep = Effect.fnUntraced(function*(now: typeof Key.Type) {
+    const text = yield* Effect.orDie(Schema.encodeEffect(KeyJson)(now))
+    yield* files.writeFileString(config.t3KeyFile, text, { mode: 0o600 }).pipe(
+      Effect.mapError(() => new T3Error({ why: "refused", message: "Relay could not save its sign-in." }))
+    )
+    yield* Ref.set(key, Option.some(now))
+  })
   const forget = Ref.set(key, Option.none()).pipe(Effect.andThen(files.remove(config.t3KeyFile)), Effect.ignore)
   const asked = yield* Ref.make<Option.Option<{ base: string; back: string; clientId: string; secret: string; state: string }>>(Option.none())
 
@@ -120,22 +142,20 @@ const make = Effect.gen(function*() {
       return yield* new T3Error({ why: "signin", message: "“Read only” lets bots look but not work. Connect again and choose “Auto”." })
     }
     const fresh = { base, clientId, token: token.access_token, until: (yield* Clock.currentTimeMillis) + token.expires_in * 1000 }
-    const text = yield* Effect.orDie(Schema.encodeEffect(KeyJson)(fresh))
-    yield* files.writeFileString(config.t3KeyFile, text, { mode: 0o600 }).pipe(Effect.mapError(() => strange))
+    const old = yield* Ref.get(key)
+    yield* keep(fresh)
     yield* Ref.set(session, undefined)
     yield* Ref.set(refused, false)
-    yield* Ref.set(key, Option.some(fresh))
+    yield* learn.pipe(Effect.ignore)
+    yield* revoke(old)
   })
 
-  const signOut = Effect.gen(function*() {
-    const old = yield* Ref.get(key)
-    if (Option.isSome(old)) {
-      yield* send(HttpClientRequest.post(`${old.value.base}/oauth/mcp/revoke`).pipe(
-        HttpClientRequest.bodyUrlParams({ token: old.value.token, client_id: old.value.clientId })
-      )).pipe(Effect.ignore)
-    }
-    yield* forget
-  })
+  /** So T3 Code never keeps a sign-in that Relay does not use any more. */
+  const revoke = (old: Option.Option<typeof Key.Type>) =>
+    Option.isNone(old) ? Effect.void : send(HttpClientRequest.post(`${old.value.base}/oauth/mcp/revoke`).pipe(
+      HttpClientRequest.bodyUrlParams({ token: old.value.token, client_id: old.value.clientId })
+    )).pipe(Effect.ignore)
+  const signOut = Effect.flatMap(Ref.get(key), revoke).pipe(Effect.andThen(forget))
 
   // ----------------------------------------------------------------------------------------- tools
   const session = yield* Ref.make<string | undefined>(undefined)
@@ -197,10 +217,36 @@ const make = Effect.gen(function*() {
     return yield* Schema.decodeUnknownEffect(schema)(result?.structuredContent).pipe(Effect.mapError(() => strange))
   })
 
+  /** T3 Code knows what the user approved. A key from an older Relay does not say it. */
+  const learn = Effect.gen(function*() {
+    const { runtimeMode } = yield* tool("orchestrator_capabilities", {}, Allowed).pipe(
+      Effect.catchIf((e) => e.why === "refused", () => Effect.succeed({ runtimeMode: "auto" as const })) // an older T3 Code
+    )
+    const now = yield* Ref.get(key)
+    if (Option.isSome(now)) yield* keep({ ...now.value, most: runtimeMode })
+    return runtimeMode
+  })
+  const most = Effect.flatMap(Ref.get(key), (now) =>
+    Option.isSome(now) && now.value.most !== undefined ? Effect.succeed(now.value.most) : learn)
+
   return T3.of({
     signIn,
-    code: spawner.string(ChildProcess.make(config.t3, [
-      "auth", "pairing", "create", "--label", "Relay", "--ttl", "10m", "--scope", "orchestration:read", "--scope", "orchestration:operate", "--json"
+    access: Effect.gen(function*() {
+      const now = yield* Ref.get(key)
+      const limit = Option.isNone(now) ? "auto" : yield* Effect.orElseSucceed(most, () => "auto" as const)
+      const wanted = Option.isNone(now) ? limit : now.value.access ?? limit
+      return rank(wanted) < rank(limit) ? wanted : limit
+    }),
+    allow: Effect.fn("T3.allow")(function*(wanted) {
+      if (rank(yield* most) < rank(wanted)) return false
+      const now = yield* Ref.get(key)
+      if (Option.isSome(now)) yield* keep({ ...now.value, access: wanted })
+      return true
+    }),
+    code: (wanted) => spawner.string(ChildProcess.make(config.t3, [
+      "auth", "pairing", "create", "--label", "Relay", "--ttl", "10m", "--json",
+      // T3 Code offers "Full access" only to a code that may do all four.
+      ...["orchestration:read", "orchestration:operate", ...(wanted === "full-access" ? ["settings:write", "source-control:write"] : [])].flatMap((scope) => ["--scope", scope])
     ], { cwd: config.emptyDir })).pipe(
       Effect.timeout("10 seconds"),
       Effect.flatMap(Schema.decodeEffect(Code)),

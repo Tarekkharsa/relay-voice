@@ -10,7 +10,10 @@ export type CallNews =
   | { readonly type: "words"; readonly from: Speaker; readonly text: string }
   /** The complete words, once that speaker has finished. */
   | { readonly type: "line"; readonly from: Speaker; readonly text: string }
-  /** The voice hands over something it cannot do itself. Give `id` back with the result. */
+  /**
+   * The voice hands over something it cannot do itself. `text` is everything the user said since the last time, in
+   * whole sentences. It is empty when the voice hands over the same thing again. Give `id` back with the result.
+   */
   | { readonly type: "asked"; readonly text: string; readonly id?: string }
   /** Something went wrong, but the call goes on. */
   | { readonly type: "fault"; readonly text: string }
@@ -20,8 +23,8 @@ export interface Call {
   /** The WebRTC answer for the browser. */
   readonly answer: string
   readonly next: Effect.Effect<CallNews>
-  /** Something the user should hear now, in the bot's own words. */
-  readonly say: (text: string, id?: string) => Effect.Effect<void>
+  /** Something the user should hear now, in the bot's own words. `more` is for when they ask about it. */
+  readonly say: (text: string, id?: string, more?: string) => Effect.Effect<void>
   /** Something only the voice should know. */
   readonly note: (text: string, id?: string) => Effect.Effect<void>
 }

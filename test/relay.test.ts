@@ -86,7 +86,8 @@ const phone = Effect.gen(function*() {
       calls.push({ prompt, history })
       yield* Effect.addFinalizer(() => Effect.sync(() => { hungUp++ }))
       const tell = (text: string, id = "") => Effect.asVoid(Queue.offer(told, `${id}${text}`))
-      return { answer: `answer to ${offer}`, next: Queue.take(news), say: tell, note: tell }
+      const say = (text: string, id?: string, more = "") => tell(more === "" ? text : `${text} + ${more}`, id)
+      return { answer: `answer to ${offer}`, next: Queue.take(news), say, note: (text: string, id?: string) => tell(text, id) }
     })
   return { news, told, calls, open, hungUp: () => hungUp }
 })
@@ -170,7 +171,9 @@ test("on a call the desk works while the user talks, and late answers still arri
         yield* Queue.offerAll(line.news, [{ type: "asked", text: "Look it up", id: "first: " }, { type: "asked", text: "Only the newest" }])
         assert.match(yield* Queue.take(line.told), /has that too now/) // joined the work, did not wait for it
         yield* Deferred.succeed(slow, "Found it.\n\nhttps://x.test")
-        assert.match(yield* Queue.take(line.told), /^first: The result: Found it\.$/)
+        assert.match(yield* Queue.take(line.told), /^first: The result: Found it\. \+ https/)
+        yield* Queue.offer(line.news, { type: "asked", text: "" }) // the voice asks again
+        assert.match(yield* Queue.take(line.told), /already and still works/)
         assert.equal((yield* relay.saved).messages.at(-1)!.text, "Found it.\n\nhttps://x.test")
         assert.deepEqual(events.filter((e) => e.type === "working").at(-1), { type: "working", on: false })
         yield* Queue.offer(line.news, { type: "line", from: "you", text: "Stop that." })
@@ -215,4 +218,42 @@ test("a Call button in a T3 thread tells the bot what the thread is about, and o
         assert.match(asked[0]!, /^<thread>\nLogin bug[\s\S]*wants this now: Fix it$/)
         yield* Fiber.interrupt(fiber)
       }), line.open, desks((_, text) => { asked.push(text); return "Done." }))
+  }))))
+
+test("on a call nothing is done twice, and any words can end it", () =>
+  Effect.runPromise(Effect.flatMap(phone, (line) => Effect.promise(() => {
+    const asked: Array<string> = []
+    const answer = (_: string, text: string) => {
+      asked.push(text.split("wants this now: ").at(-1)!)
+      return text.endsWith("I am off") ? "Bye!\n\n<hangup/>" : text.endsWith("Clean up") ? "Shall I settle the login thread?" : "I could not post it.\n\nThe thread has full access."
+    }
+    return run((relay) =>
+      Effect.gen(function*() {
+        const { events, fiber } = yield* callUntilEnd(relay, "atlas")
+        const ask = (text: string) => Queue.offer(line.news, { type: "asked", text })
+        yield* ask("Post it")
+        assert.equal(yield* Queue.take(line.told), "The result: I could not post it. + The thread has full access.")
+        for (const again of ["", "Okay."]) {
+          yield* ask(again)
+          assert.match(yield* Queue.take(line.told), /nothing new to do\. Its last result was: I could not post it\./)
+        }
+        yield* ask("Clean up")
+        yield* Queue.take(line.told)
+        yield* Queue.offer(line.news, { type: "line", from: "bot", text: "Shall I settle the login thread?" })
+        yield* ask("Yes.") // now it is an answer
+        yield* Queue.take(line.told)
+        assert.deepEqual(asked, ["Post it", "Clean up", "Yes."])
+
+        // Relay moves the call itself. The voice hands the same words over, and that does nothing more.
+        yield* Queue.offer(line.news, { type: "line", from: "you", text: "Call Kit." })
+        yield* ask("Call Kit.")
+        while (!events.some((e) => e.type === "transfer")) yield* Effect.sleep("20 millis")
+        yield* Effect.sleep("50 millis")
+        assert.equal(events.filter((e) => e.type === "transfer").length, 1)
+
+        yield* ask("I am off")
+        assert.equal(yield* Queue.take(line.told), "The result: Bye!")
+        yield* Fiber.join(fiber)
+        assert.deepEqual([events.at(-1), line.hungUp()], [{ type: "ended", text: "" }, 1])
+      }), line.open, desks(answer))
   }))))

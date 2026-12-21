@@ -147,20 +147,22 @@ export const make = Effect.gen(function*() {
     }
     const append = (type: string) => (content: string, id?: string) =>
       Effect.sync(() => {
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, event_id: crypto.randomUUID(), delegation_id: id ?? null, content: content.slice(0, longest) }))
+        for (let at = 0; at < content.length && socket.readyState === WebSocket.OPEN; at += longest) {
+          socket.send(JSON.stringify({ type, event_id: crypto.randomUUID(), delegation_id: id ?? null, content: content.slice(at, at + longest) }))
+        }
       })
-    const say = append("session.commentary.append"), note = append("session.thinking.append")
+    const note = append("session.thinking.append"), aloud = append("session.commentary.append")
+    const say = (text: string, id?: string, more = "") =>
+      Effect.andThen(more === "" ? Effect.void : note(`Only if the user asks for more about the next result, use this and do not hand over: ${more}`), aloud(text, id))
 
-    const handOver = Effect.gen(function*() {
+    const handOver = Effect.sync(() => {
       const [first] = handovers
       if (first === undefined) return
       const now = Date.now(), waited = now - first.at, words = since.length > 0 || said.you.text.trim() !== ""
       if (words ? waited < lastWord || (now - arrived.you < lastWord && waited < firstWord) : waited < firstWord) return
       handovers = handovers.slice(1)
       finish("you")
-      // Never the request before this one: doing something twice is worse than asking again.
-      if (since.length === 0) return yield* note("Nothing new was asked. If the user wants something else, ask them to say it again.", first.id)
-      const newest = since.at(-1)!.end
+      const newest = since.at(-1)?.end ?? 0
       Queue.offerUnsafe(news, { type: "asked", id: first.id, text: since.filter(({ end }) => end > newest - 15_000).map(({ text }) => text).join(" ") })
       since = []
     })
