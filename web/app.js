@@ -407,7 +407,11 @@ $("gear").onclick = () => state && show("settings")
 /** T3 Code asks for a one-time code. Relay makes it and copies it, so the user only pastes it and approves. */
 $("setup").querySelector("button").onclick = () => attempt(async () => {
   const { url, code } = await api("POST", "/api/t3", {})
-  if (!code) return location.assign(url)
+  if (!code) {
+    return $("setup").replaceChildren(
+      el("span", {}, "T3 Code asks for a sign-in code. In T3 Code on this computer, choose Settings → Sharing & access → Create link, and copy the code."),
+      el("a", { className: "main", href: url, textContent: "Open T3 Code" }))
+  }
   const copied = await navigator.clipboard.writeText(code).then(() => true, () => false)
   $("setup").replaceChildren(
     el("span", {}, copied ? "Code copied. In T3 Code, paste it, then press Approve." : "In T3 Code, type this code, then press Approve:", copied ? null : el("b", { textContent: ` ${code}` })),

@@ -1,9 +1,13 @@
 /** Settings with working defaults. Override any of them with an environment variable. */
+import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 
 const root = join(import.meta.dirname, "..")
 const env = process.env
+/** The desktop app of T3 Code always keeps its command here. Only some computers also have it in their PATH. */
+const t3App = join(homedir(), ".t3", "bin", "t3")
+const t3InPath = (env.PATH ?? "").split(delimiter).some((folder) => folder !== "" && existsSync(join(folder, "t3")))
 const savedFile = env.RELAY_FILE ?? join(root, "data", "relay.json")
 
 export const config = {
@@ -19,7 +23,7 @@ export const config = {
   emptyDir: join(root, "data", "empty"),
   modelsDir: join(root, "vendor", "models"),
   codex: { command: env.RELAY_CODEX ?? "codex", model: env.RELAY_CODEX_MODEL ?? "gpt-6-luna" },
-  t3: env.RELAY_T3 ?? "t3",
+  t3: env.RELAY_T3 ?? (!t3InPath && existsSync(t3App) ? t3App : "t3"),
   /** Where T3 Code listens on this computer. */
   t3Url: env.RELAY_T3_URL ?? "http://127.0.0.1:3773",
   /** The folder where the bots work. It becomes one project in T3 Code, with one thread for each bot. */
