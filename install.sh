@@ -30,8 +30,14 @@ main() {
     until free "$port"; do port=$((port + 1)); done
     [ "$port" = "$first" ] || echo "RELAY_PORT=$port" >>"$home/settings.env"
   fi
+  # One at a time: the Update button and `relay update` can come together, and both move the same folders.
+  lock="$home/installing"
+  until ln -s $$ "$lock" 2>/dev/null; do
+    if kill -0 "$(readlink "$lock")" 2>/dev/null; then sleep 1; else rm -f "$lock"; fi
+  done
+  trap 'rm -f "$lock"' EXIT
   work=$(mktemp -d "$home/new.XXXXXX")
-  trap 'rm -rf "$work"' EXIT
+  trap 'rm -rf "$work" "$lock"' EXIT
 
   # The user's own Node, when it is new enough. Otherwise Relay gets one for itself.
   tools="$home/tools"

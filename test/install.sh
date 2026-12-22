@@ -40,6 +40,15 @@ works
 grep mine ~/.relay/data/keep
 echo "::endgroup::"
 
+echo "::group::Two at once wait for each other"
+install & first=$!
+install
+wait $first
+works
+grep mine ~/.relay/data/keep
+not test -L ~/.relay/installing
+echo "::endgroup::"
+
 echo "::group::The Update button brings a newer version, and Relay comes back by itself"
 version() { curl -fs http://localhost:4820/api/state | "$HOME/.relay/tools/node" -p 'JSON.parse(require("fs").readFileSync(0)).version'; }
 offered() { curl -fs http://localhost:4820/api/state | grep '"version":"99.0.0"' >/dev/null; }
