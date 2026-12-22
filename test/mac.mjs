@@ -11,7 +11,7 @@ import { promisify } from "node:util"
 const web = join(import.meta.dirname, "..", "web"), looks = process.argv[2], home = mkdtempSync(join(tmpdir(), "relay-mac-"))
 mkdirSync(looks, { recursive: true })
 const state = {
-  version: "1", contacts: [["atlas", "Atlas", "Chief of staff"], ["kit", "Kit", "Creates your bots"]].map(([id, name, role]) => ({ id, name, role, instructions: "", voice: "v", speed: 1.1, brain: "claude" })),
+  version: "1", contacts: [["atlas", "Atlas", "Chief of staff"], ["nora", "Nora", "Writing coach"]].map(([id, name, role]) => ({ id, name, role, instructions: "", voice: "v", speed: 1.1, brain: "claude" })),
   talk: {}, computers: [], morning: { on: false, at: "09:00", weekends: false }, needs: [], paces: [{ upTo: 1.25, label: "Brisk" }, { upTo: 2, label: "Fast" }], voices: [{ id: "v", label: "Heart · American woman" }], calls: { state: "off", text: "" }, busy: {},
   ears: { state: "ready", text: "" }, voice: { state: "ready", text: "" }, t3: { state: "ready", text: "", access: "auto" }
 }

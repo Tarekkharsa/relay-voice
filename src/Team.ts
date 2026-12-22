@@ -40,6 +40,8 @@ export class Team extends Context.Service<Team, {
   readonly stop: (who: Contact) => Effect.Effect<void, T3Error>
   /** Put a removed bot's thread away in T3 Code. Its files stay. */
   readonly retire: (who: Contact) => Effect.Effect<void>
+  /** Give its thread the bot's new name. */
+  readonly rename: (who: Contact) => Effect.Effect<void>
   /** The next answer nobody is waiting for: a job that took long, or helpers that finished later. */
   readonly letters: Effect.Effect<Letter>
 }>()("relay/Team") {}
@@ -108,7 +110,7 @@ const outOfSight = { action: "snooze", snoozedUntil: "9999-12-31T23:59:59.000Z" 
 const fingerprint = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 16)
 /** A plain folder name, from a name a bot chose. */
 export const folderOf = (who: Contact): string =>
-  who.name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || who.id.slice(0, 8)
+  who.folder ?? (who.name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || who.id.slice(0, 8))
 
 const steps: Record<string, string> = {
   web_search: "Searching the web",
@@ -324,6 +326,8 @@ const make = Effect.gen(function*() {
       if (desk !== undefined) yield* t3.tool("t3_thread_interrupt", { threadId: desk.threadId, stop: true }, Schema.Unknown)
     }),
     retire,
+    rename: ({ desk, name }) =>
+      desk === undefined ? Effect.void : t3.tool("t3_thread_update", { threadId: desk.threadId, action: "rename", title: `${name} (Relay)` }, Schema.Unknown).pipe(Effect.ignore),
     letters: Queue.take(letters)
   })
 })

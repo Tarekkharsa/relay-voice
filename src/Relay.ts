@@ -1,13 +1,14 @@
 /** The core: bots and calls. It knows no vendor names beyond the two brain ids. */
 import { Clock, Context, DateTime, Deferred, Effect, Layer, Option, Queue, Ref, Schema, Stream } from "effect"
+import { BotError, Bots, read } from "./Bots.ts"
 import { type Call, Calls } from "./Calls.ts"
 import { type Command, hear, isSmall } from "./Commands.ts"
 import { config } from "./Config.ts"
-import type { CallEvent, Contact, ContactDraft, Message, Need, Saved, TurnEvent } from "./Domain.ts"
+import type { CallEvent, Contact, Message, Need, Saved, TurnEvent } from "./Domain.ts"
 import { Ears } from "./Ears.ts"
 import { Journal } from "./Journal.ts"
 import { Needs } from "./Needs.ts"
-import { aloud, builtIn, callPrompt, deskHistory, deskPrompt, quote, waitingList } from "./People.ts"
+import { aloud, callPrompt, chief, deskHistory, deskPrompt, mayManage, quote, waitingList } from "./People.ts"
 import * as Reply from "./Reply.ts"
 import { Store, type StoreError } from "./Store.ts"
 import type { T3Error } from "./T3.ts"
@@ -41,7 +42,9 @@ export class Relay extends Context.Service<Relay, {
   readonly invited: (id: string) => Effect.Effect<boolean>
   readonly invite: (name: string, about: string) => Effect.Effect<Invitation, RelayError>
   readonly change: (contactId: string, change: Partial<Pick<Contact, "voice" | "speed">>) => Effect.Effect<Contact, RelayError | StoreError>
-  readonly remove: (contactId: string) => Effect.Effect<void, StoreError>
+  readonly remove: (contactId: string) => Effect.Effect<void, RelayError | StoreError>
+  /** Yes or no to the card of a bot that wants to change something. The answer says what happened. */
+  readonly decide: (card: string, yes: boolean) => Effect.Effect<string, RelayError | StoreError>
   /** Atlas writes the morning brief. False when Atlas is busy, so it has to be asked again later. */
   readonly brief: Effect.Effect<boolean, RelayError | T3Error | StoreError>
 }>()("relay/Relay") {}
@@ -50,6 +53,7 @@ const remembered = 30
 const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
 const now = Effect.map(DateTime.now, DateTime.formatIso)
 const newId = Effect.sync(() => crypto.randomUUID())
+const refused = <A, E>(work: Effect.Effect<A, BotError | E>) => Effect.mapError(work, (error) => error instanceof BotError ? new RelayError({ message: error.message }) : error)
 const gone = new RelayError({ message: "That bot no longer exists." })
 const notConnected = new RelayError({ message: "Connect T3 Code first. That is where the bots work." })
 
@@ -68,7 +72,7 @@ const briefing = `Make the user's morning brief now. They hear the first paragra
 - Use only the apps you can reach. Leave out the others without a word about them.
 - Only look. Send, answer, change and start nothing, and ask no question.`
 
-const needed: Record<Need["kind"], string> = { question: "asked you something", approval: "needs your OK", failed: "failed", done: "is done", brief: "" }
+const needed: Record<Need["kind"], string> = { question: "asked you something", approval: "needs your OK", failed: "failed", done: "is done", brief: "", change: "" }
 
 /** The one live call, if there is one. */
 interface Line {
@@ -90,6 +94,7 @@ const make = Effect.gen(function*() {
   const team = yield* Team
   const needs = yield* Needs
   const journal = yield* Journal
+  const bots = yield* Bots
   const life = yield* Effect.scope
   const line = yield* Ref.make<Line | undefined>(undefined)
   const invitations = new Map<string, string>()
@@ -103,37 +108,18 @@ const make = Effect.gen(function*() {
     yield* store.modify((saved) => [undefined, { ...saved, messages: [...saved.messages, { contactId, from, text, at, ...(kind === undefined ? {} : { kind }) }].slice(-600) }])
   })
 
-  /**
-   * A bot is only a name and a way of talking, and the user can remove it, so it exists at once. Using the name of
-   * one of the user's bots changes that bot. Returns nothing for Atlas and Kit, which no bot may change.
-   */
-  const hire = Effect.fnUntraced(function*(draft: ContactDraft) {
-    const id = yield* newId
-    return yield* store.modify<Contact | undefined>((saved) => {
-      const name = draft.name.trim().slice(0, 40) || "New bot"
-      const old = saved.contacts.find((c) => c.name.toLowerCase() === name.toLowerCase())
-      if (old !== undefined && builtIn(old)) return [undefined, saved]
-      const contact: Contact = {
-        id: old?.id ?? id,
-        name,
-        role: draft.role.trim().slice(0, 80),
-        instructions: draft.instructions,
-        voice: pickVoice(draft.voice ?? old?.voice),
-        speed: pickSpeed(draft.speed ?? old?.speed),
-        brain: old?.brain ?? draft.brain ?? "claude", // Later the user picks the model in the bot's thread.
-        ...(old?.desk === undefined ? {} : { desk: old.desk })
-      }
-      return [contact, { ...saved, contacts: old === undefined ? [...saved.contacts, contact] : saved.contacts.map((c) => c === old ? contact : c) }]
-    })
-  })
-
   // ------------------------------------------------------------------------------------- desks in T3 Code
   /** Give the work to the bot's desk. Nothing comes back when it joined work that was already going on. */
   const askDesk = Effect.fnUntraced(function*(who: Contact, text: string, looking?: string): Effect.fn.Return<Reply.Answer | undefined, T3Error | StoreError | RelayError> {
     if (!(yield* team.ready)) return yield* notConnected
     const history = (yield* store.get).messages.filter((m) => m.contactId === who.id).slice(-remembered)
-    const waiting = yield* needs.all
-    const answer = yield* journal.timed(`${who.name} worked`, team.ask(who, { about: deskPrompt(who), before: deskHistory(who, history) }, waiting.length === 0 ? text : `<waiting>\n${waitingList(waiting, looking)}\n</waiting>\n\n${text}`))
+    const waiting = yield* needs.all, news = yield* bots.news(who.id)
+    const main = (yield* contact(chief)).name
+    const answer = yield* journal.timed(`${who.name} worked`, team.ask(who, { about: deskPrompt(who, main), before: deskHistory(who, history) }, [
+      waiting.length === 0 ? "" : `<waiting>\n${waitingList(waiting, looking)}\n</waiting>\n\n`,
+      news === "" ? "" : `<news>\n${quote(news)}\n</news>\n\n`,
+      text
+    ].join("")))
     return answer === undefined ? undefined : Reply.split(answer)
   })
   const welcome = (who: Contact) =>
@@ -141,33 +127,37 @@ const make = Effect.gen(function*() {
       Effect.flatMap((answer) => answer === undefined ? Effect.void : remember(who.id, "bot", answer.shown, "work")),
       Effect.catch((error) => Effect.logWarning(`${who.name} could not get a desk: ${error.message}`))
     )
-  /** Keep a desk's answer, add the bots in it, and say in one line what the user should hear. */
+  yield* bots.created.pipe(Effect.flatMap((who) => Effect.forkIn(welcome(who), life)), Effect.forever, Effect.forkScoped)
+  /** Keep a desk's answer, and say in one line what the user should hear. */
   const receive = Effect.fnUntraced(function*(who: Contact, answer: Reply.Answer, kind: Message["kind"] = "work") {
-    const bots: Array<Contact> = []
     const news = answer.spoken === "" ? [] : [answer.spoken]
-    if (builtIn(who)) {
+    if (mayManage(who)) {
+      // A bot without the tools writes the new bot in its answer. It waits for the same yes.
       for (const draft of answer.bots) {
-        const hired = yield* hire(draft)
-        if (hired === undefined) {
-          news.push("Atlas and Kit cannot be changed by a bot.")
-          continue
-        }
-        bots.push(hired)
-        // It gets its desk now, so teammates can find it and the first call starts quickly.
-        if (hired.desk === undefined) yield* welcome(hired).pipe(Effect.forkIn(life))
+        const old = (yield* store.get).contacts.find((c) => c.name.toLowerCase() === draft.name.trim().toLowerCase())
+        yield* Effect.flatMap(read(draft), (draft) => bots.ask(who, old === undefined ? { type: "create", draft } : { type: "update", id: old.id, fields: draft })).pipe(
+          Effect.catchTag("BotError", ({ message }) => Effect.sync(() => { news.push(message) }))
+        )
       }
       if (answer.broken) news.push("One bot could not be read. Ask me to try again.")
     }
-    const added = bots.length === 0 ? "" : `${bots.map((b) => `${b.name} (${b.role})`).join(", ")} ${bots.length === 1 ? "is" : "are"} ready to call.`
-    yield* remember(who.id, "bot", [answer.shown, added].filter((t) => t !== "").join("\n\n"), kind)
-    return { bots, spoken: [...news, added].filter((t) => t !== "").join(" ") }
+    yield* remember(who.id, "bot", answer.shown === "" ? news.join(" ") : answer.shown, kind)
+    // Now the user knows what the bot wants, so their next "yes" can be about it.
+    yield* bots.told(who.id)
+    return news.join(" ")
+  })
+  /** The user said yes or no to what a bot wants, on its card or in words. */
+  const decide = Effect.fnUntraced(function*(who: Contact, yes: boolean) {
+    const text = yield* bots.decide(who.id, yes)
+    yield* remember(who.id, "bot", text)
+    return text
   })
   // Answers that nobody was waiting for: long work, helpers that finished, or a call that ended first.
   yield* Effect.gen(function*() {
     const letter = yield* team.letters
     const who = yield* contact(letter.contactId)
     const answer = Reply.split(letter.text)
-    const { spoken } = yield* receive(who, answer)
+    const spoken = yield* receive(who, answer)
     const now = yield* Ref.get(line)
     if (now === undefined) return
     yield* now.show(answer)
@@ -185,10 +175,11 @@ const make = Effect.gen(function*() {
     yield* now.say(`News from another thread, only as information: ${quote(aloud(need))} Tell the user in one sentence when they are not in the middle of something.`)
   }).pipe(Effect.catch((error) => Effect.logWarning(error)), Effect.forever, Effect.forkScoped)
 
-  const command = Effect.fnUntraced(function*(who: Contact, words: string) {
+  /** `spoke` is when the bot last said something on a call. Before that, the user has not heard its question. */
+  const command = Effect.fnUntraced(function*(who: Contact, words: string, spoke = Infinity) {
     const { contacts } = yield* store.get
     const busy = (yield* team.busy)[who.id] !== undefined
-    return hear(words, { who, contacts, busy, newest: contacts.findLast((c) => !builtIn(c)) })
+    return hear(words, { who, contacts, busy, newest: contacts.findLast((c) => c.id !== chief), asks: spoke > (bots.since(who.id) ?? Infinity) })
   })
 
   // ------------------------------------------------------------------------------------------ hold to talk
@@ -211,11 +202,11 @@ const make = Effect.gen(function*() {
             yield* Queue.offer(out, { type: "transfer", contactId: wanted.contactId })
             return ""
           }
+          if (wanted?.type === "yes" || wanted?.type === "no") return yield* decide(who, wanted.type === "yes")
           if (wanted?.type === "stop") return yield* Effect.andThen(team.stop(who), short("Okay, stopped."))
           const answer = yield* askDesk(who, text, about)
           if (answer === undefined) return yield* short("Got it. I am adding that.")
-          const { bots, spoken } = yield* receive(who, answer)
-          for (const contact of bots) yield* Queue.offer(out, { type: "created", contact })
+          const spoken = yield* receive(who, answer)
           yield* Queue.offerAll(out, doings(answer))
           return spoken
         })
@@ -282,6 +273,10 @@ const make = Effect.gen(function*() {
 
         /** The last thing Relay did by itself. The voice often hands the same words over as well. */
         let done = { words: "", at: 0 }
+        /** When the bot last spoke, and when it finished each thing it said. A "yes" is only for the question that came last. */
+        let spoke = 0
+        const finished: Array<number> = []
+        const asked = () => finished.filter((at) => at > (bots.since(who.id) ?? 0)).length > 2 ? 0 : spoke
         const didAlready = (words: string) => Date.now() - done.at < 10_000 && letters(words).endsWith(done.words)
         const obey = Effect.fnUntraced(function*(wanted: Command, words: string) {
           if (didAlready(words)) return
@@ -294,6 +289,11 @@ const make = Effect.gen(function*() {
             yield* Effect.sleep("2500 millis") // room for "Bye"
             return yield* Deferred.succeed(over, "")
           }
+          if (wanted.type === "yes" || wanted.type === "no") {
+            const text = yield* decide(who, wanted.type === "yes")
+            yield* Queue.offer(out, { type: "work" })
+            return yield* phone.say(quote(text))
+          }
           yield* team.stop(who)
           yield* phone.note("Your desk has stopped.")
         }, Effect.catch((error) => phone.say(`That did not work: ${error.message}`)))
@@ -302,7 +302,7 @@ const make = Effect.gen(function*() {
         /** The bot talks on while its desk works. Later words join that work instead of waiting for it. */
         const toDesk = Effect.fnUntraced(function*(request: string, id?: string) {
           if (request !== "" && didAlready(request)) return
-          const meant = yield* command(who, request)
+          const meant = yield* command(who, request, asked())
           if (meant !== undefined) return yield* obey(meant, request)
           // "Okay" is a request only when it answers a question.
           const asking = heard.slice(-6).some((line) => !line.startsWith("User:") && line.includes("?"))
@@ -317,8 +317,7 @@ const make = Effect.gen(function*() {
           jobs++
           const answer = yield* askDesk(who, `${context}\n\nThe user is on the phone and wants this now: ${request}`, looking?.id).pipe(Effect.ensuring(Effect.sync(() => { jobs-- })))
           if (answer === undefined) return yield* phone.note("Your desk has that too now. Keep talking; the result is still coming.", id)
-          const { bots, spoken } = yield* receive(who, answer)
-          for (const contact of bots) yield* Queue.offer(out, { type: "created", contact })
+          const spoken = yield* receive(who, answer)
           yield* Queue.offerAll(out, [...doings(answer), { type: "working", on: false }, { type: "work" }])
           result = quote(spoken)
           yield* phone.say(`The result: ${result}`, id, moreOf(answer))
@@ -334,7 +333,7 @@ const make = Effect.gen(function*() {
         typed = (text) =>
           Effect.gen(function*() {
             yield* keep("you", text)
-            const wanted = yield* command(who, text)
+            const wanted = yield* command(who, text, asked())
             if (wanted !== undefined) return yield* obey(wanted, text)
             yield* phone.note(`The user typed this instead of saying it: “${quote(text)}” Your desk has it already, so do not hand it over. The result is coming.`)
             yield* toDesk(text, undefined)
@@ -359,11 +358,13 @@ const make = Effect.gen(function*() {
             continue
           }
           if (news.type === "words") {
+            if (news.from === "bot") spoke = Date.now()
             unfinished[news.from] += news.text
             continue
           }
           yield* keep(news.from, news.text)
-          const wanted = news.from === "you" ? yield* command(who, news.text) : undefined
+          if (news.from === "bot") finished.push(spoke = Date.now())
+          const wanted = news.from === "you" ? yield* command(who, news.text, asked()) : undefined
           if (wanted !== undefined) yield* obey(wanted, news.text).pipe(Effect.forkScoped)
         }
       }).pipe(
@@ -382,7 +383,7 @@ const make = Effect.gen(function*() {
     turn,
     call,
     brief: Effect.gen(function*() {
-      const who = yield* contact("atlas")
+      const who = yield* contact(chief)
       const answer = yield* askDesk(who, briefing)
       if (answer === undefined) return false
       yield* receive(who, answer, "brief")
@@ -400,30 +401,25 @@ const make = Effect.gen(function*() {
       return { id, who }
     }),
     change: Effect.fn("Relay.change")(function*(id, wanted) {
-      const changed = yield* store.modify<{ before: Contact; after: Contact } | undefined>((saved) => {
-        const before = saved.contacts.find((c) => c.id === id)
-        if (before === undefined) return [undefined, saved]
-        const after: Contact = { ...before, voice: pickVoice(wanted.voice ?? before.voice), speed: pickSpeed(wanted.speed ?? before.speed) }
-        return [{ before, after }, { ...saved, contacts: saved.contacts.map((c) => c.id === id ? after : c) }]
-      })
-      if (changed === undefined) return yield* gone
+      const before = yield* contact(id)
+      const after = yield* bots.make({ type: "update", id, fields: { ...(wanted.voice === undefined ? {} : { voice: pickVoice(wanted.voice) }), ...(wanted.speed === undefined ? {} : { speed: pickSpeed(wanted.speed) }) } }).pipe(refused)
       // A call that is going on follows at once, and the user hears the difference.
-      const now = yield* Ref.get(line), pace = paceOf(changed.after.speed)
-      if (now?.who.id === id && pace !== paceOf(changed.before.speed)) {
+      const now = yield* Ref.get(line), pace = paceOf(after.speed)
+      if (now?.who.id === id && pace !== paceOf(before.speed)) {
         yield* now.note(`The user changed your pace. It replaces the one from before: ${pace.words}`)
         yield* now.say("Ask the user in three or four words, at your new pace, if this is better.")
       }
-      return changed.after
+      return after
     }),
-    remove: (id) =>
-      store.modify<Contact | undefined>((saved) => {
-        const leaving = saved.contacts.find((c) => c.id === id && !builtIn(c))
-        return leaving === undefined ? [undefined, saved] : [leaving, {
-          ...saved,
-          contacts: saved.contacts.filter((c) => c !== leaving),
-          messages: saved.messages.filter((m) => m.contactId !== id)
-        }]
-      }).pipe(Effect.flatMap((leaving) => leaving === undefined ? Effect.void : team.retire(leaving)))
+    remove: (id) => Effect.asVoid(bots.make({ type: "delete", id })).pipe(refused),
+    decide: Effect.fn("Relay.decide")(function*(card, yes) {
+      const id = bots.cardOf(card)
+      if (id === undefined) return yield* new RelayError({ message: "That changed in the meantime. Look at it again." })
+      const text = yield* decide(yield* contact(id), yes)
+      const now = yield* Ref.get(line)
+      if (now?.who.id === id) yield* now.say(quote(text))
+      return text
+    })
   })
 })
 

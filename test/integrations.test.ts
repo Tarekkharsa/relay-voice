@@ -37,6 +37,8 @@ mkdirSync(config.emptyDir, { recursive: true })
 /** T3 Code's tool servers: for everybody, and for Relay's own project. */
 const fake = (everywhere: Record<string, any> = {}) => {
   const ours: Record<string, any> = {}
+  /** The tools for bots, which every bot gets by itself. */
+  const managers: Array<any> = []
   let most: Access = "full-access"
   const service = T3.of({
     most: Effect.sync(() => most), access: Effect.succeed("auto"), allow: () => Effect.succeed(true), status: Effect.succeed({ state: "ready", text: "" }),
@@ -45,14 +47,15 @@ const fake = (everywhere: Record<string, any> = {}) => {
       if (name === "t3_mcp_server_update") {
         assert.equal(args.projectId, "p", "never for every agent")
         if (args.server === null) delete ours[args.name as string]
+        else if (args.name === "relay-bots") managers.push(args.server)
         else ours[args.name as string] = args.server
       }
-      return Effect.orDie(Schema.decodeUnknownEffect(schema)({ servers: args.projectId === "p" ? ours : everywhere }))
+      return Effect.orDie(Schema.decodeUnknownEffect(schema)({ servers: args.projectId !== "p" ? everywhere : { ...ours, ...(managers.length > 0 ? { "relay-bots": managers.at(-1) } : {}) } }))
     })
   })
-  return { service, ours, allow: (access: Access) => { most = access } }
+  return { service, ours, managers, allow: (access: Access) => { most = access } }
 }
-const team = Team.of({ ready: Effect.succeed(true), busy: Effect.succeed({}), project: Effect.succeed("p"), office: Effect.succeed("p"), ask: () => Effect.never, stop: () => Effect.void, retire: () => Effect.void, letters: Effect.never })
+const team = Team.of({ ready: Effect.succeed(true), busy: Effect.succeed({}), project: Effect.succeed("p"), office: Effect.succeed("p"), ask: () => Effect.never, stop: () => Effect.void, retire: () => Effect.void, rename: () => Effect.void, letters: Effect.never })
 const run = <A, E>(t3: ReturnType<typeof fake>, body: (it: (typeof Integrations)["Service"], store: (typeof Store.Store)["Service"]) => Effect.Effect<A, E>) =>
   Effect.runPromise(Effect.gen(function*() { return yield* body(yield* Integrations, yield* Store.Store) }).pipe(
     Effect.provide(layer.pipe(Layer.provideMerge(Store.layer), Layer.provide([Layer.succeed(T3, t3.service), Layer.succeed(Team, team), NodeServices.layer, NodeHttpClient.layerUndici])))
@@ -176,4 +179,14 @@ test("a browser that nobody may look into is not called missing", { skip: proces
   assert.deepEqual(await chrome(), { id: "chrome", state: "ready", app: "Google Chrome", reach: "on" })
   chmodSync(browser, 0)
   try { assert.deepEqual(await chrome(), { id: "chrome", state: "unknown", app: "Google Chrome", reach: "on" }) } finally { chmodSync(browser, 0o755) }
+})
+
+test("every bot gets the tools for bots once, when the user has allowed Relay to give tools", async () => {
+  const t3 = fake()
+  t3.allow("auto")
+  await run(t3, () => Effect.sleep("50 millis"))
+  assert.deepEqual(t3.managers, [])
+  t3.allow("full-access")
+  for (let i = 0; i < 2; i++) await run(t3, (it) => Effect.andThen(Effect.sleep("50 millis"), Effect.map(reaches(it), (all) => assert.equal(all["server:relay-bots"], undefined))))
+  assert.deepEqual(t3.managers.map(({ args }) => args), [[join(config.root, "src", "BotDoor.ts"), String(config.port)]])
 })

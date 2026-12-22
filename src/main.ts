@@ -1,6 +1,8 @@
 import { NodeHttpClient, NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
 import * as Away from "./Away.ts"
+import * as Bots from "./Bots.ts"
+import * as BotTools from "./BotTools.ts"
 import * as Calls from "./Calls.ts"
 import { config } from "./Config.ts"
 import * as Door from "./Door.ts"
@@ -28,9 +30,10 @@ const Engines = Layer.mergeAll(
 )
 
 const App = Server.layer.pipe(
-  Layer.provide([Door.layer, Plug.layer]),
+  Layer.provide([Door.layer, Plug.layer, BotTools.layer]),
   Layer.provide([Away.layer, Integrations.layer, Mornings.layer, Update.layer]),
   Layer.provide(Relay.layer),
+  Layer.provide(Bots.layer),
   Layer.provide(Engines),
   Layer.provide([Store.layer, T3.layer, Journal.layer]),
   Layer.provide([NodeServices.layer, NodeHttpClient.layerUndici])

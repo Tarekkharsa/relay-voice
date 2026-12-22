@@ -125,7 +125,7 @@ Stop Relay's access any time in the settings, or in T3 Code under Settings → S
 | Microphone | Hold it to talk. In a live call: mute. |
 | Green or red phone | Call or hang up, with ChatGPT or an API key |
 
-You can also say "stop that", "call Kit" or "close this call", and tell Atlas or Kit "make me a bot that …". If you leave while a
+You can also say "stop that", "call Nora" or "close this call", and tell Atlas ["make me a bot that …"](#bots). If you leave while a
 bot works, its answer waits behind the chat bubble. In Chrome and Edge the widget floats above your other windows during a
 call.
 
@@ -152,9 +152,27 @@ The **activity** log helps when something goes wrong. It stays on your computer 
 report** leaves out the names of your threads, so you can put it in an
 [issue](https://github.com/Tarekkharsa/relay-voice/issues). Or ask Atlas: "What went wrong in Relay today?"
 
-A bot also remembers what you tell it, for example "always answer in German". Kit makes new bots and changes the ones you
-made. Settings for the program itself go in
+A bot also remembers what you tell it, for example "always answer in German". Settings for the program itself go in
 `~/.relay/settings.env`, such as `RELAY_UPDATES=off`, which stops the look for a new version every four hours.
+
+## Bots
+
+Relay starts with one bot, **Atlas**. Tell it who else you need, by voice or in the chat:
+
+| You say | What happens |
+|---|---|
+| "Create a bot called Nora that helps with my English emails" | Atlas picks a voice and writes what Nora is told. A card shows it all. Say "yes", or press **Yes**. |
+| "Nora should be stricter" | A card with the new instructions, and your yes |
+| "Talk faster, and call yourself Max" | Done at once |
+| "Delete Nora" | A card, and your yes |
+| "Undo that" | The last change is taken back. Every change also has **Undo** in the settings, under **Activity**. |
+
+Atlas can change every bot. Any other bot can change only itself, and always needs your yes. The yes goes to Relay and not
+through the bot, so a bot cannot give it for you, and Relay keeps the last 30 changes. This guards against mistakes. It is
+not a wall: a bot with full access can run any command on your computer, and Relay's own files are there too.
+
+The first time, T3 Code has to allow Relay to add these tools, which needs [full access](#access) for Relay's key. Without
+it, Atlas can still propose a new bot, and you still get the card.
 
 ## Needs you
 
@@ -245,6 +263,8 @@ about. To keep the call inside T3 Code, use its desktop app and choose Settings 
 |---|---|
 | `Relay.ts` | The core: bots and calls. It knows no vendor. |
 | `Team.ts`, `T3.ts` | T3 Code, with one lasting thread for each bot |
+| `Bots.ts` | Making, changing and deleting bots: who may, your yes, and undo |
+| `BotTools.ts`, `BotDoor.ts` | The tools with which a bot asks for that, and the way from its thread to Relay |
 | `Needs.ts` | The threads in T3 Code that wait for you |
 | `Integrations.ts`, `ScreenGate.ts` | What else the bots can use, and the filter in front of the screen |
 | `Apps.ts`, `CodexScreen.ts` | Which apps are on this computer, and the switch for Codex computer use |
@@ -254,9 +274,9 @@ about. To keep the call inside T3 Code, use its desktop app and choose Settings 
 | `Ears.ts` | Hex, speech to text |
 | `Voice.ts` | Kokoro, text to speech |
 | `Calls.ts` | Live calls, with one file for each way: `ChatGptVoice.ts` and `OpenAiVoice.ts` |
-| `Plug.ts` | The Call button inside T3 Code |
+| `Plug.ts`, `Mcp.ts` | The Call button inside T3 Code, and the few words of MCP that Relay speaks |
 | `Door.ts`, `Peer.ts` | Who may come in |
-| `People.ts` | The first two bots, and the rules every bot gets |
+| `People.ts` | The first bot, and the rules every bot gets |
 
 `src/main.ts` picks each part in a single line. To replace one, write another layer for its service and change that line.
 Other apps can read every action at `/openapi.json`. Settings are in `src/Config.ts`.

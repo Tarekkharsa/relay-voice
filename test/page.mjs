@@ -22,7 +22,7 @@ const relay = createServer(async (request, response) => {
   for await (const chunk of request) body += chunk
   const { method, url } = request, json = (value) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value))
   if (url === "/api/state") return json(state)
-  if (url === "/api/journal" && method === "GET") return json([{ at: "2026-12-22T08:00:00Z", kind: "work", text: "Atlas worked", seconds: 12, about: "Secret plan" }, { at: "2026-12-22T08:01:00Z", kind: "problem", text: "OpenAI did not answer." }])
+  if (url === "/api/journal" && method === "GET") return json([{ at: "2026-12-22T08:00:00Z", kind: "work", text: "Atlas worked", seconds: 12, about: "Secret plan" }, { at: "2026-12-22T08:01:00Z", kind: "problem", text: "OpenAI did not answer." }, { at: "2026-12-22T08:02:00Z", kind: "bot", text: "Atlas created Nora", change: "c1" }])
   if (url === "/api/integrations") return json(tools)
   if (url.startsWith("/api/")) asked.push(`${method} ${url} ${body}`)
   if (url === "/api/update") state.update = { version: "2.0.0", state: "installing" }
@@ -65,6 +65,11 @@ try {
   await page.goto(`http://localhost:${relay.address().port}`)
   await page.waitForSelector("#who .face")
   const told = (key) => page.evaluate((key) => window.said.filter((said) => said[key] !== undefined).map((said) => said[key]), key)
+  /** The page asked Relay for this, perhaps a moment after the click. */
+  const sent = async (is) => {
+    for (let i = 0; i < 80 && !asked.some(is); i++) await new Promise((later) => setTimeout(later, 25))
+    assert.ok(asked.some(is), `${is} in ${asked.slice(-3).join(" | ")}`)
+  }
   const box = (selector) => page.locator(selector).first().boundingBox()
   /** The page looks every 3 seconds. */
   const next = () => page.clock.runFor(3100)
@@ -128,7 +133,7 @@ try {
   state.busy = {}
   await next()
   await page.waitForSelector(".chip", { state: "detached" })
-  assert.ok(asked.some((line) => line.startsWith("POST /api/contacts/atlas/stop")))
+  await sent((line) => line.startsWith("POST /api/contacts/atlas/stop"))
 
   // A problem says what to do next.
   fails = true
@@ -153,7 +158,7 @@ try {
   state.needs = []
   await next()
   await page.waitForSelector("#needs", { state: "hidden" })
-  assert.ok(asked.includes('POST /api/needs {"id":"n1","answer":"Redis"}'))
+  await sent((line) => line === 'POST /api/needs {"id":"n1","answer":"Redis"}')
 
   // A new version is one press.
   state.update = { version: "2.0.0", state: "ready" }
@@ -161,7 +166,7 @@ try {
   await page.click("#who")
   await page.click("#fresh >> text=Update")
   await page.waitForSelector("#fresh >> text=Getting Relay 2.0.0")
-  assert.ok(asked.some((line) => line.startsWith("POST /api/update")))
+  await sent((line) => line.startsWith("POST /api/update"))
   delete state.update
 
   // The settings: the morning brief, the size, and the log, whose report leaves out the names of threads.
@@ -169,7 +174,7 @@ try {
   await page.click("summary:has-text('Morning brief')")
   await page.click("label:has-text('Every morning') input")
   await page.waitForSelector("input[type=time]")
-  assert.ok(asked.includes('PATCH /api/morning {"on":true}'))
+  await sent((line) => line === 'PATCH /api/morning {"on":true}')
   // Integrations: what is there, getting what is missing, and the one step in T3 Code.
   await page.click("summary:has-text('Integrations')")
   const item = (name) => page.locator(`.item:has(b:text-is("${name}"))`)
@@ -181,7 +186,7 @@ try {
   await item("Your screen").getByText("Installed: agent-desktop 1.4.1").waitFor()
   await item("Your screen").locator("select").selectOption("look")
   await page.click("text=Allow it")
-  assert.ok(asked.some((line) => line === 'POST /api/t3 {"tools":true,"inBrowser":true}'))
+  await sent((line) => line === 'POST /api/t3 {"tools":true,"inBrowser":true}')
   Object.assign(tools[0], { reach: "look", allowed: { see: false, use: true } })
   allowed = true
   await next()
@@ -194,7 +199,7 @@ try {
   await item("Codex computer use").locator("input").uncheck()
   await page.waitForSelector("summary:has-text('Integrations') >> text=2 on")
   await item("Your screen").getByText("Try it", { exact: true }).click()
-  assert.ok(asked.some((line) => /turn Take a screenshot/.test(line)))
+  await sent((line) => /turn Take a screenshot/.test(line))
   await page.click("#gear")
   await page.click("summary:has-text('Look and notices')")
   await page.selectOption("label:has-text('Size') select", "1.3")
@@ -206,6 +211,21 @@ try {
   const report = (await told("copy")).at(-1)
   assert.match(report, /Atlas worked · 12 s/)
   assert.doesNotMatch(report, /Secret plan/)
+  await page.locator(".log div:has-text('Atlas created Nora')").getByText("Undo").click()
+  await page.waitForFunction(() => document.querySelector(".log"))
+  await sent((line) => line.startsWith("POST /api/changes/c1/undo"))
+  // A bot wants something, and the user decides on its card.
+  state.needs = [{ id: "bots:x", kind: "change", title: "Atlas wants to create Nora", text: "Writing coach.", more: "You help with words.", threadId: "", locked: false, at: "2026-12-22T08:03:00Z", questions: [{ id: "yes", question: "Shall Atlas create Nora?", several: false, options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }] }] }]
+  await next()
+  await page.click("#close")
+  await page.waitForSelector("#needs >> text=Atlas wants to create Nora")
+  await page.click("#needs >> text=What it is told")
+  assert.ok(await page.isVisible("#needs >> text=You help with words."))
+  await page.locator("#needs").getByText("Yes", { exact: true }).click()
+  await sent((line) => line === 'POST /api/needs {"id":"bots:x","answer":"yes"}')
+  state.needs = []
+  await page.click("#who")
+  await page.click("#gear")
   // A live voice follows words, so the speed is one too.
   assert.ok(await page.isVisible("text=1.10×"))
   state.calls = { state: "ready", way: "openai", text: "your key" }

@@ -2,7 +2,7 @@
  * What the bots can reach besides T3 Code: the screen, the user's apps, and every tool server in T3 Code. The user turns
  * each one on or off here. It counts only for Relay's bots, because it is saved for their project in T3 Code.
  */
-import { Clock, Context, Effect, FileSystem, Layer, Ref, Schema, Semaphore } from "effect"
+import { Clock, Context, Effect, FileSystem, Layer, Ref, Schedule, Schema, Semaphore } from "effect"
 import { HttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createHash } from "node:crypto"
@@ -39,7 +39,7 @@ const isOn = (server: typeof Server.Type | undefined) => server !== undefined &&
 
 const Allowed = Schema.fromJsonString(Schema.Struct({ see: Schema.optional(Schema.String), use: Schema.optional(Schema.String) }))
 
-const screen = "relay-screen", executor = "executor"
+const screen = "relay-screen", executor = "executor", manager = "relay-bots"
 const chrome = "fcoeoabgfenejglbffodgkkbkcdhcgfn"
 const mac = process.platform === "darwin"
 const profiles = mac ? join(homedir(), "Library", "Application Support") : process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config")
@@ -126,8 +126,8 @@ const make = Effect.gen(function*() {
       { id: "chrome", ...inBrowser, reach: "on" },
       { id: "apps", state: everywhere[executor] !== undefined || inPath(executor) !== undefined ? "ready" : "missing", reach: on(executor) ? "on" : "off" },
       ...[...new Set([...Object.keys(everywhere), ...Object.keys(ours)])]
-        // Relay's own Call button for the agents is no tool for a bot.
-        .filter((name) => ![screen, executor, "relay"].includes(name))
+        // Relay's own Call button for the agents is no tool for a bot, and every bot has the ones for managing bots.
+        .filter((name) => ![screen, executor, manager, "relay"].includes(name))
         .map((name): Integration => ({ id: `server:${name}`, state: "ready", reach: on(name) ? "on" : "off" }))
     ]
   })
@@ -135,6 +135,23 @@ const make = Effect.gen(function*() {
   const node = join(config.root, "..", "tools", "node")
   /** A thread keeps the tools it started with, so each bot moves to a new one with its next task. */
   const moveOn = store.modify((saved) => [undefined, { ...saved, tools: (saved.tools ?? 0) + 1 }])
+  /** Every bot gets the tools for bots, as soon as the user has allowed Relay to give tools. */
+  const giveBotTools = Effect.gen(function*() {
+    if ((yield* t3.most) !== "full-access") return false
+    const args = [join(config.root, "src", "BotDoor.ts"), String(config.port)], command = (yield* there(node)) ? node : process.execPath
+    const { ours } = yield* servers, now = ours[manager]
+    if (isOn(now) && now?.command === command && JSON.stringify(now.args) === JSON.stringify(args)) return true
+    yield* t3.tool("t3_mcp_server_update", { projectId: yield* team.office, name: manager, server: { command, args } }, Schema.Unknown)
+    yield* moveOn
+    return true
+  }).pipe(one.withPermits(1))
+  yield* giveBotTools.pipe(
+    Effect.orElseSucceed(() => false),
+    Effect.flatMap((done) => done ? Effect.void : Effect.fail("later")),
+    Effect.retry(Schedule.spaced("20 seconds")),
+    Effect.forkScoped
+  )
+
   const set = Effect.fnUntraced(function*(id: string, reach: Reach) {
     const { everywhere, ours } = yield* servers
     const name = id === "screen" ? screen : id === "apps" ? executor : id.replace(/^server:/, "")

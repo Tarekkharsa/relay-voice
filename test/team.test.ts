@@ -1,7 +1,7 @@
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Fiber, Layer, Schema, Scope } from "effect"
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync } from "node:fs"
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -9,6 +9,8 @@ import type { Access } from "../src/Domain.ts"
 
 const dir = mkdtempSync(join(tmpdir(), "relay-team-"))
 process.env.RELAY_FILE = join(dir, "relay.json")
+const kitToday = { id: "kit", name: "Kit", role: "Creates your bots", instructions: "", voice: "bm_george", speed: 1.1, brain: "chatgpt" }
+writeFileSync(process.env.RELAY_FILE, JSON.stringify({ contacts: [kitToday], messages: [{ contactId: "kit", from: "you", text: "Hi", at: "2026-12-01T00:00:00Z" }] }))
 process.env.RELAY_DESK_SECONDS = "0.1"
 process.env.RELAY_HOME = join(dir, "Relay")
 process.env.RELAY_T3 = join(import.meta.dirname, "fake-t3.mjs")

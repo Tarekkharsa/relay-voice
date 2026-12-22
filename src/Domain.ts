@@ -35,7 +35,11 @@ export const Contact = Schema.Struct({
   voice: Schema.String,
   speed: Schema.Number,
   brain: BrainId,
-  desk: Schema.optionalKey(Desk)
+  desk: Schema.optionalKey(Desk),
+  /** Its folder, when that is not made from its name. */
+  folder: Schema.optionalKey(Schema.String),
+  /** Only for the main bot: what the user chose, so that a newer Relay does not replace it. */
+  own: Schema.optionalKey(Schema.Array(Schema.Literals(["name", "role", "instructions"])))
 })
 export type Contact = typeof Contact.Type
 
@@ -70,13 +74,15 @@ export const Question = Schema.Struct({
 })
 export type Question = typeof Question.Type
 
-/** A thread in T3 Code that the user should know about, or the morning brief. */
+/** A thread in T3 Code that the user should know about, the morning brief, or a change of the bots that needs a yes. */
 export const Need = Schema.Struct({
   id: Schema.String,
-  kind: Schema.Literals(["question", "approval", "failed", "done", "brief"]),
+  kind: Schema.Literals(["question", "approval", "failed", "done", "brief", "change"]),
   title: Schema.String,
   /** One or two sentences: the question, or how it ended. */
   text: Schema.String,
+  /** For who wants to read all of it, such as the instructions of a new bot. */
+  more: Schema.optionalKey(Schema.String),
   questions: Schema.Array(Question),
   threadId: Schema.String,
   requestId: Schema.optionalKey(Schema.String),
@@ -99,10 +105,12 @@ export type Computer = typeof Computer.Type
 /** One line of the activity log. */
 export const Entry = Schema.Struct({
   at: Schema.String,
-  kind: Schema.Literals(["call", "work", "thread", "relay", "problem"]),
+  kind: Schema.Literals(["call", "work", "thread", "relay", "bot", "problem"]),
   text: Schema.String,
   about: Schema.optionalKey(Schema.String),
-  seconds: Schema.optionalKey(Schema.Number)
+  seconds: Schema.optionalKey(Schema.Number),
+  /** A change of a bot, which the user can take back with this id. */
+  change: Schema.optionalKey(Schema.String)
 })
 export type Entry = typeof Entry.Type
 
@@ -140,6 +148,16 @@ export const Morning = Schema.Struct({
 })
 export type Morning = typeof Morning.Type
 
+/** One change of a bot: how it was, and how it became. Without `before` it was created, and without `after` deleted. */
+export const Change = Schema.Struct({
+  id: Schema.String,
+  before: Schema.optionalKey(Contact),
+  after: Schema.optionalKey(Contact),
+  /** What was said with a deleted bot. */
+  messages: Schema.optionalKey(Schema.Array(Message))
+})
+export type Change = typeof Change.Type
+
 export const Saved = Schema.Struct({
   contacts: Schema.Array(Contact),
   messages: Schema.Array(Message),
@@ -147,7 +165,9 @@ export const Saved = Schema.Struct({
   live: Schema.optionalKey(LiveWay),
   morning: Schema.optionalKey(Morning),
   /** Goes up each time the user changes what the bots can use. */
-  tools: Schema.optionalKey(Schema.Number)
+  tools: Schema.optionalKey(Schema.Number),
+  /** The last changes of the bots, the newest last. */
+  changes: Schema.optionalKey(Schema.Array(Change))
 })
 export type Saved = typeof Saved.Type
 
@@ -155,7 +175,6 @@ export type Saved = typeof Saved.Type
 export const TurnEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("heard"), text: Schema.String }),
   Schema.Struct({ type: Schema.Literal("say"), text: Schema.String, audio: Schema.NullOr(Schema.String) }),
-  Schema.Struct({ type: Schema.Literal("created"), contact: Contact }),
   /** Show this thread in T3 Code. */
   Schema.Struct({ type: Schema.Literal("open"), address: Schema.String }),
   /** Put this in the user's clipboard. */
@@ -174,7 +193,6 @@ export const CallEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("working"), on: Schema.Boolean }),
   /** A written result has just joined the conversation. */
   Schema.Struct({ type: Schema.Literal("work") }),
-  Schema.Struct({ type: Schema.Literal("created"), contact: Contact }),
   /** Show this thread in T3 Code. */
   Schema.Struct({ type: Schema.Literal("open"), address: Schema.String }),
   /** Put this in the user's clipboard. */

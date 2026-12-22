@@ -8,6 +8,8 @@ import { join } from "node:path"
 import { renderSVG } from "uqr"
 import { Api, type GoOn, Refused } from "./Api.ts"
 import { Away } from "./Away.ts"
+import { Bots } from "./Bots.ts"
+import { BotTools } from "./BotTools.ts"
 import { Calls } from "./Calls.ts"
 import { config } from "./Config.ts"
 import { CallEvent, TurnEvent } from "./Domain.ts"
@@ -42,7 +44,9 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
   const morning = yield* Mornings
   const update = yield* Update
   const integrations = yield* Integrations
-  const waiting = Effect.zipWith(needs.all, morning.brief, (all, brief) => brief === undefined ? all : [...all, brief])
+  const bots = yield* Bots
+  // What a bot wants comes first, because the user talks with it right now.
+  const waiting = Effect.zipWith(needs.all, Effect.all([bots.waiting, morning.brief]), (all, [wanted, brief]) => [...wanted, ...all, ...(brief === undefined ? [] : [brief])])
   const goOn = yield* Ref.make<{ readonly step: typeof GoOn.Type; readonly until: number } | undefined>(undefined)
   return handlers.handleAll({
     snapshot: () =>
@@ -73,6 +77,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
     remove: ({ params }) => relay.remove(params.id).pipe(Effect.mapError(refuse)),
     stop: ({ params }) => relay.stop(params.id).pipe(Effect.mapError(refuse)),
     answer: Effect.fn(function*({ payload }) {
+      if (payload.id.startsWith("bots:")) return yield* Effect.asVoid(relay.decide(payload.id, payload.answer === "yes")).pipe(Effect.mapError(refuse))
       const about = (yield* needs.all).find(({ id }) => id === payload.id)?.title
       yield* needs.answer(payload.id, payload.answer).pipe(Effect.mapError(refuse))
       yield* journal.note("thread", "You answered a thread", about === undefined ? {} : { about })
@@ -85,7 +90,9 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
     }),
     getScreen: () => integrations.install.pipe(Effect.mapError(refuse)),
     dropScreen: () => integrations.remove.pipe(Effect.mapError(refuse)),
-    journal: () => journal.all,
+    journal: () => Effect.zipWith(journal.all, bots.undoable, (entries, changes) =>
+      entries.map(({ change, ...entry }) => change !== undefined && changes.some(({ id }) => id === change) ? { ...entry, change } : entry)),
+    undo: ({ params }) => Effect.asVoid(bots.make({ type: "undo", id: params.id })).pipe(Effect.mapError(refuse)),
     trouble: ({ payload }) => journal.note("problem", payload.text),
     update: () => Effect.andThen(journal.note("relay", "You started an update"), update.install).pipe(Effect.mapError(refuse)),
     morning: ({ payload }) => morning.change(payload).pipe(Effect.mapError(refuse)),
@@ -189,6 +196,16 @@ const Preview = HttpRouter.use(Effect.fnUntraced(function*(router) {
 }))
 
 /** For T3 Code's agents. */
+/** The tools for bots. BotDoor.ts says which thread asks. */
+const ForBots = HttpRouter.use(Effect.fnUntraced(function*(router) {
+  const tools = yield* BotTools
+  yield* router.add("POST", "/bots", Effect.gen(function*() {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    const answer = yield* tools.answer(request.headers["x-thread"] ?? "", yield* request.text)
+    return answer === undefined ? HttpServerResponse.empty({ status: 202 }) : HttpServerResponse.text(answer, { contentType: "application/json" })
+  }))
+}))
+
 const PlugIn = HttpRouter.use(Effect.fnUntraced(function*(router) {
   const plug = yield* Plug
   yield* router.add("POST", "/mcp", Effect.gen(function*() {
@@ -221,6 +238,7 @@ const Routes = Layer.mergeAll(
   Preview,
   Back,
   PlugIn,
+  ForBots,
   HttpStaticServer.layer({ root: join(config.root, "web"), cacheControl: "no-cache" })
 ).pipe(Layer.provide(Guard))
 

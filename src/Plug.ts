@@ -4,26 +4,16 @@
  * knows what the thread is about. The call itself cannot live in the thread: T3 keeps such cards in a frame where
  * browsers never allow the microphone.
  */
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { Away } from "./Away.ts"
 import { config } from "./Config.ts"
+import * as Mcp from "./Mcp.ts"
 import { Relay } from "./Relay.ts"
 
 export class Plug extends Context.Service<Plug, {
   /** One JSON-RPC message in, and its answer. A notification has none. */
   readonly answer: (message: string) => Effect.Effect<string | undefined>
 }>()("relay/Plug") {}
-
-const Message = Schema.fromJsonString(Schema.Struct({
-  id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
-  method: Schema.String,
-  params: Schema.optionalKey(Schema.Struct({
-    protocolVersion: Schema.optionalKey(Schema.String),
-    name: Schema.optionalKey(Schema.String),
-    uri: Schema.optionalKey(Schema.String),
-    arguments: Schema.optionalKey(Schema.Struct({ bot: Schema.optionalKey(Schema.String), about: Schema.optionalKey(Schema.String) }))
-  }))
-}))
 
 const cardUri = "ui://relay/call.html"
 const cardType = "text/html;profile=mcp-app"
@@ -37,7 +27,7 @@ const tool = {
   inputSchema: {
     type: "object",
     properties: {
-      bot: { type: "string", description: "The bot's name. Leave it out for Atlas, the user's chief of staff." },
+      bot: { type: "string", description: "The bot's name. Leave it out for the user's main bot." },
       about: {
         type: "string",
         description: "What the bot should know before it picks up: what this thread is about, where it stands, what is undecided, and this thread's id if you know it. Up to 300 words, no secrets."
@@ -82,28 +72,14 @@ export const layer = Layer.effect(Plug, Effect.gen(function*() {
       content: [{ type: "text", text: `The button to call ${who.name} is on the user's screen.` }],
       structuredContent: { name: who.name, role: who.role, path: `/?call=${encodeURIComponent(who.id)}&from=${id}`, here: `http://localhost:${config.port}`, ...(address === undefined ? {} : { away: address }) }
     }
-  }, Effect.catch(({ message }) => Effect.succeed({ content: [{ type: "text", text: message }], isError: true })))
+  }, Effect.catch(({ message }) => Effect.succeed(Mcp.words(message, true))))
 
-  const answer = Effect.fn("Plug.answer")(function*(text: string) {
-    const { id, method, params = {} } = yield* Schema.decodeEffect(Message)(text)
-    if (id === undefined) return undefined
-    const results: Record<string, Effect.Effect<unknown>> = {
-      initialize: Effect.map(relay.saved, ({ contacts }) => ({
-        protocolVersion: params.protocolVersion ?? "2025-06-18",
-        capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: "relay", title: "Relay", version: "0.1" },
-        // Some agents read only this until they need a tool, so it must say when Relay matters.
-        instructions: `The user's voice bots: ${contacts.map((c) => c.name).join(", ")}. When the user wants to call one of them, or to talk about something out loud, use the "call" tool. It shows a Call button.`
-      })),
-      ping: Effect.succeed({}),
-      "tools/list": Effect.succeed({ tools: [tool] }),
-      "resources/list": Effect.succeed({ resources: [{ uri: cardUri, name: "Call button", mimeType: cardType }] }),
-      ...(params.name === "call" ? { "tools/call": call(params.arguments?.bot ?? "", params.arguments?.about ?? "") } : {}),
-      ...(params.uri === cardUri ? { "resources/read": Effect.succeed({ contents: [{ uri: cardUri, mimeType: cardType, text: card, _meta: { ui: { prefersBorder: false } } }] }) } : {})
-    }
-    const result = Object.hasOwn(results, method) ? results[method] : undefined
-    return JSON.stringify({ jsonrpc: "2.0", id, ...(result === undefined ? { error: { code: -32601, message: "Relay does not know that." } } : { result: yield* result }) })
-  }, Effect.catch(() => Effect.succeed(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Relay could not read that." } }))))
-
-  return Plug.of({ answer })
+  return Plug.of({
+    answer: (message) => Effect.flatMap(relay.saved, ({ contacts }) => Mcp.answer(message, {
+      instructions: `The user's voice bots: ${contacts.map((c) => c.name).join(", ")}. When the user wants to call one of them, or to talk about something out loud, use the "call" tool. It shows a Call button.`,
+      tools: [tool],
+      call: (_, { about, bot }) => call(typeof bot === "string" ? bot : "", typeof about === "string" ? about : ""),
+      pages: [{ uri: cardUri, name: "Call button", mimeType: cardType, text: card, _meta: { ui: { prefersBorder: false } } }]
+    }))
+  })
 }))

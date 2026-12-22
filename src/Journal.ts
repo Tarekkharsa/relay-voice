@@ -9,7 +9,7 @@ import { Entry } from "./Domain.ts"
 export class Journal extends Context.Service<Journal, {
   /** Newest last. */
   readonly all: Effect.Effect<ReadonlyArray<Entry>>
-  readonly note: (kind: Entry["kind"], text: string, more?: { readonly about?: string; readonly seconds?: number }) => Effect.Effect<void>
+  readonly note: (kind: Entry["kind"], text: string, more?: { readonly about?: string; readonly seconds?: number; readonly change?: string }) => Effect.Effect<void>
   /** Does the work, and notes how long it took. */
   readonly timed: <A, E, R>(text: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 }>()("relay/Journal") {}
@@ -34,6 +34,7 @@ export const layer = Layer.effect(Journal, Effect.gen(function*() {
     const entry: Entry = {
       at: DateTime.formatIso(yield* DateTime.now), kind, text: text.slice(0, 300),
       ...(more.about === undefined ? {} : { about: more.about.slice(0, 120) }),
+      ...(more.change === undefined ? {} : { change: more.change }),
       ...(more.seconds === undefined ? {} : { seconds: Math.round(more.seconds * 10) / 10 })
     }
     yield* Ref.update(entries, (all) => [...all, entry].slice(-most))

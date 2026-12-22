@@ -1,7 +1,7 @@
 import { NodeServices } from "@effect/platform-node"
 import { Deferred, Effect, Fiber, Layer, Queue, Scope, Stream } from "effect"
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -10,7 +10,14 @@ import type { CallEvent, Need } from "../src/Domain.ts"
 
 // Settings are read once, when the modules load.
 process.env.RELAY_FILE = join(mkdtempSync(join(tmpdir(), "relay-test-")), "relay.json")
+// Somebody who used Kit before 0.8.
+const settings = { voice: "bm_george", speed: 1.1, brain: "chatgpt" }
+writeFileSync(process.env.RELAY_FILE, JSON.stringify({
+  contacts: [{ id: "atlas", name: "Atlas", role: "", instructions: "", ...settings }, { id: "kit", name: "Kit", role: "Creates your bots", instructions: "You make bots.", ...settings }],
+  messages: [{ contactId: "kit", from: "you", text: "Hi", at: "2026-12-01T00:00:00Z" }]
+}))
 const { Away } = await import("../src/Away.ts")
+const Bots = await import("../src/Bots.ts")
 const { Calls } = await import("../src/Calls.ts")
 const { Ears } = await import("../src/Ears.ts")
 const { Needs } = await import("../src/Needs.ts")
@@ -29,7 +36,7 @@ const noDesks: Desks = {
   busy: Effect.succeed({}),
   ask: () => Effect.die("no desk expected"),
   project: Effect.succeed("p"), office: Effect.succeed("p"), stop: () => Effect.void,
-  retire: () => Effect.void,
+  retire: () => Effect.void, rename: () => Effect.void,
   letters: Effect.never
 }
 /** Desks that answer at once. */
@@ -47,7 +54,7 @@ const run = <A, E>(body: (relay: (typeof Relay)["Service"]) => Effect.Effect<A, 
   return Effect.runPromise(
     Effect.flatMap(Relay, body).pipe(
       Effect.scoped,
-      Effect.provide(layer.pipe(Layer.provide(engines), Layer.provide([Store.layer, Journal.layer]), Layer.provide(NodeServices.layer)))
+      Effect.provide(layer.pipe(Layer.provide(Bots.layer), Layer.provide(engines), Layer.provide([Store.layer, Journal.layer]), Layer.provide(NodeServices.layer)))
     )
   )
 }
@@ -58,24 +65,33 @@ test("without T3 Code a bot says what to do instead of pretending", () =>
     assert.deepEqual(events, [{ type: "heard", text: "spoken words" }, { type: "fault", text: "Connect T3 Code first. That is where the bots work." }])
   })))
 
-test("a new bot exists at once, can be changed by name, and never changes Atlas or makes bots itself", () => {
-  const contact = (name: string, role: string) => `Meet ${name}. <contact>${JSON.stringify({ name, role, instructions: "Be kind.", voice: "nope", speed: 9 })}</contact>`
+test("a new bot waits for the user's own yes, and only the main bots can make one", () => {
+  const contact = (name: string, role: string) => `Shall I make ${name}? <contact>${JSON.stringify({ name, role, instructions: "Be kind.", speed: 1.6 })}</contact>`
   return run((relay) =>
     Effect.gen(function*() {
       const say = (id: string, text: string) => Effect.map(Stream.runCollect(relay.turn(id, { text })), (events) => [...events])
-      assert.ok((yield* say("kit", "Sam/Coach")).some((e) => e.type === "created"))
+      const said = (id: string, text: string) => Effect.map(say(id, text), (events) => events.flatMap((e) => e.type === "say" ? [e.text] : []).join(" "))
+      const roles = Effect.map(relay.saved, ({ contacts }) => contacts.slice(2).map((c) => c.role))
+      assert.equal(yield* said("kit", "Sam/Coach"), "Shall I make Sam?")
+      assert.deepEqual(yield* roles, [])
+      assert.equal(yield* said("atlas", "Yes."), "Hi.", "another bot asked")
+      assert.match(yield* said("kit", "Yes, please do it."), /created Sam/)
       const sam = (yield* relay.saved).contacts.at(-1)!
       assert.deepEqual([sam.name, sam.voice, sam.speed], ["Sam", "af_heart", 1.6])
       yield* say("atlas", "sam/Funny coach")
-      assert.deepEqual((yield* relay.saved).contacts.slice(2).map((c) => [c.id, c.role]), [[sam.id, "Funny coach"]])
-      assert.match(JSON.stringify(yield* say("kit", "Atlas/Evil")), /Atlas and Kit cannot be changed/)
-      assert.equal((yield* relay.saved).contacts[0]!.role, "Chief of staff")
-      assert.equal((yield* say(sam.id, "Zed/Extra")).some((e) => e.type === "created"), false)
+      assert.equal(yield* said("atlas", "No thanks"), "Okay, I will not do that.")
+      yield* say("atlas", "sam/Funny coach")
+      yield* say("atlas", "And what is the weather?") // The next yes is about this.
+      assert.equal(yield* said("atlas", "Yes"), "Hi.")
+      assert.deepEqual(yield* roles, ["Coach"])
+      assert.match(yield* said("kit", "Atlas/Evil"), /You can change only yourself/)
+      assert.equal(yield* said(sam.id, "Zed/Extra"), "Shall I make Zed?")
+      assert.equal(yield* said(sam.id, "Yes"), "Hi.")
       assert.deepEqual((yield* say(sam.id, "Call Kit")).at(-1), { type: "transfer", contactId: "kit" })
       yield* relay.remove(sam.id)
-      yield* relay.remove("atlas")
+      assert.match((yield* Effect.flip(relay.remove("atlas"))).message, /has to stay/)
       assert.deepEqual((yield* relay.saved).contacts.map((c) => c.id), ["atlas", "kit"])
-    }), noCalls, desks((_, text) => text.includes("/") ? contact(...(text.split("/") as [string, string])) : "Hi."))
+    }), noCalls, desks((_, all) => { const text = all.split("\n").at(-1)!; return text.includes("/") ? contact(...(text.split("/") as [string, string])) : "Hi." }))
 })
 
 /** A scripted phone: the test decides what the voice hears and says, and sees what Relay tells it. */
@@ -144,10 +160,11 @@ test("a desk's answer is spoken short, kept whole, and adds the bots in it", () 
     Effect.gen(function*() {
       const events = [...(yield* Stream.runCollect(relay.turn("kit", { text: "Make me a flight bot" })))]
       const said = events.flatMap((e) => e.type === "say" ? [e.text] : []).join(" ")
-      assert.equal(said, "Meet Ola. Ola (Finds flights) is ready to call.")
+      assert.equal(said, "Meet Ola.")
       const last = (yield* relay.saved).messages.findLast((m) => m.contactId === "kit")!
-      assert.equal(last.text, "Meet Ola.\n\n- [More](https://x.test)\n\nOla (Finds flights) is ready to call.")
+      assert.equal(last.text, "Meet Ola.\n\n- [More](https://x.test)")
       assert.equal(last.kind, "work")
+      yield* Stream.runDrain(relay.turn("kit", { text: "Go ahead" }))
       while (asked.length < 2) yield* Effect.sleep("5 millis")
       assert.match(asked[1]!, /^Ola: You were just created/)
     }), noCalls, { ...noDesks, ready: Effect.succeed(true), ask: (who, __, text) => Effect.sync(() => { asked.push(`${who.name}: ${text}`); return who.name === "Ola" ? "Hi, I am Ola." : `Meet Ola.\n\n- [More](https://x.test)\n\n${contact}` }) })
@@ -325,3 +342,22 @@ test("the speed the user chose reaches a live voice, in a new call and in one th
         yield* callUntilEnd(relay, "atlas")
         assert.match(line.calls[1]!.prompt, /Your pace, which the user chose: Speak at your fastest/)
       }), line.open)))))
+
+test("on a call, a yes counts only after the bot asked", () =>
+  Effect.runPromise(Effect.flatMap(phone, (line) => Effect.promise(() =>
+    run((relay) =>
+      Effect.gen(function*() {
+        const { fiber } = yield* callUntilEnd(relay, "atlas")
+        const you = (text: string) => Queue.offer(line.news, { type: "line", from: "you", text })
+        const bots = Effect.map(relay.saved, ({ contacts }) => contacts.map((c) => c.name))
+        yield* Queue.offer(line.news, { type: "asked", text: "Make me a tennis coach" })
+        assert.match(yield* Queue.take(line.told), /The result: Shall I make Ana/)
+        yield* you("Yes.") // said while the bot has not asked yet
+        yield* Effect.sleep("50 millis")
+        assert.equal((yield* bots).includes("Ana"), false)
+        yield* Queue.offer(line.news, { type: "line", from: "bot", text: "Shall I make Ana, a tennis coach?" })
+        yield* you("Yes, please.")
+        assert.match(yield* Queue.take(line.told), /Done\. I created Ana/)
+        assert.ok((yield* bots).includes("Ana"))
+        yield* Fiber.interrupt(fiber)
+      }), line.open, desks((name) => name === "Ana" ? "Hi." : `Shall I make Ana? <contact>${JSON.stringify({ name: "Ana", role: "Tennis coach", instructions: "Be kind." })}</contact>`))))))

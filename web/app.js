@@ -135,6 +135,8 @@ const patch = (parent, nodes) => {
   })
   for (const node of old.slice(nodes.length)) node.remove()
 }
+/** The bot that everybody has. It makes the others, and writes the morning brief. */
+const main = () => state.contacts.find((c) => c.id === "atlas") ?? state.contacts[0]
 const person = () => state.contacts.find((c) => c.id === current) ?? state.contacts[0]
 
 /** The newest result the user has seen from each bot, on this device. */
@@ -199,10 +201,11 @@ const putAside = (ids) => { aside = ids; localStorage.setItem("relay.aside", JSO
 let shown = null, about = null
 const needs = () => state.needs.filter((need) => !aside.includes(need.id) && (prefs.done || need.kind !== "done"))
 const happened = { question: "has a question", approval: "needs your OK", failed: "did not work", done: "is done" }
-const headline = (need) => need.kind === "brief" ? "Your morning brief" : `${need.title} ${happened[need.kind]}`
+const headline = (need) => need.kind === "brief" ? "Your morning brief" : need.kind === "change" ? need.title : `${need.title} ${happened[need.kind]}`
 const answer = (need, value) => attempt(async () => {
   await api("POST", "/api/needs", { id: need.id, answer: value })
-  flash(`Sent. ${need.title} goes on.`)
+  if (need.kind !== "change") flash(`Sent. ${need.title} goes on.`)
+  else await refresh()
 })
 /** In a call the bot starts with it. With the free voice, it is read aloud, and the next words are about it. */
 const talkAbout = async (need) => {
@@ -238,14 +241,15 @@ const card = (need, at, count) => {
       el("button", { type: "button", className: "plain aside", textContent: "×", title: "Put aside", onclick: () => { putAside([...aside, need.id]); about = null; render() }, attrs: { "aria-label": "Put aside" } })),
     need.computer ? note(`On ${need.computer}`) : null,
     el("p", { textContent: need.text }),
+    need.more ? el("details", {}, el("summary", { textContent: "What it is told" }), el("p", { textContent: need.more })) : null,
     need.questions.length > 1 ? note(`And ${need.questions.length - 1} more. Answer them all in one go.`) : null,
-    easy.length ? el("div", { className: "options" }, ...easy.map((option) => el("button", { type: "button", className: "quiet", textContent: option.label, title: option.description ?? "", onclick: () => answer(need, option.value) }))) : null,
+    easy.length ? el("div", { className: "options" }, ...easy.map((option) => el("button", { type: "button", className: need.kind === "change" && option.value === "yes" ? "main" : "quiet", textContent: option.label, title: option.description ?? "", onclick: () => answer(need, option.value) }))) : null,
     need.kind === "question" && need.locked ? note("This thread has more access than Relay, so answer it in T3 Code. Or choose Full access in the settings.") : null,
     about === need.id ? note("Hold the microphone and say what you want.") : null,
     el("div", { className: "options" },
       need.kind === "brief" ? el("button", { type: "button", className: "main", textContent: "Read it", onclick: () => readBrief(need) }) : null,
       need.kind === "brief" && state.voice.state === "ready" && !phone ? el("button", { type: "button", className: "quiet", textContent: "Listen", onclick: () => preview(person().voice, person().speed, need.id) }) : null,
-      phone || need.kind === "brief" || need.kind === "approval" || about === need.id || (need.kind === "question" && need.locked) || (free && state.ears.state !== "ready") ? null
+      phone || ["brief", "change", "approval"].includes(need.kind) || about === need.id || (need.kind === "question" && need.locked) || (free && state.ears.state !== "ready") ? null
         : el("button", { type: "button", className: "main", textContent: need.kind === "question" ? "Answer by voice" : "Talk about it", onclick: () => talkAbout(need) }),
       open || null)
   ].filter(Boolean)
@@ -318,7 +322,7 @@ const panels = {
       ...state.contacts.map((c, i) =>
         el("button", { type: "button", className: `bot${state.busy[c.id] ? " busy" : ""}`, onclick: () => choose(c.id), attrs: { "aria-current": String(c.id === current) } },
           face(i), el("span", {}, el("b", { textContent: c.name }), el("small", { textContent: state.busy[c.id] ? `${state.busy[c.id]}…` : isNew(c.id) ? "Has a new result" : c.role })), isNew(c.id) ? el("i") : null)),
-      el("div", { className: "row ends" }, el("small", { textContent: "Need another one? Ask Kit." }), small && !phone ? link("Hide Relay", hide) : null),
+      el("div", { className: "row ends" }, el("small", { textContent: `Need another one? Ask ${main().name}.` }), small && !phone ? link("Hide Relay", hide) : null),
       touch || floating || inT3 ? null : el("button", { type: "button", className: "plain", textContent: "Use on phone", onclick: carry })
     ]
   },
@@ -329,7 +333,7 @@ const panels = {
       return [
         ...pins.map(pinned),
         from > 0 ? el("button", { type: "button", className: "plain", textContent: "Show earlier", onclick: () => { whole = true; byItself = false; render() } }) : null,
-        turns.length === 0 ? el("p", { textContent: `${calls ? "Call" : "Hold the microphone"} and say: “${{ atlas: "What needs my attention?", kit: "Make me a writing coach." }[who.id] ?? "Hi, what can you do?"}”` })
+        turns.length === 0 ? el("p", { textContent: `${calls ? "Call" : "Hold the microphone"} and say: “${who === main() ? "What needs my attention?" : "Hi, what can you do?"}”` })
           : el("div", { className: "talk" }, ...turns.slice(from).map((turn) => turn.from === "you" ? el("p", { className: "you", textContent: turn.text, attrs: { "data-at": turn.at } }) : reply(who, turn))),
         doing ? el("div", { className: "work" },
           /OK in T3 Code/.test(doing) && desk ? el("button", { type: "button", className: "chip asks", textContent: doing, onclick: () => openThread(desk) }) : el("span", { className: "chip", textContent: `${doing}…` }),
@@ -525,11 +529,11 @@ const tick = (label, on, onpick) => el("label", { className: "row tick" }, el("s
 const mornings = () => {
   const { at, on, weekends } = state.morning, change = (value) => attempt(() => api("PATCH", "/api/morning", value))
   return fold("Morning brief", on ? at : "Off",
-    note("Atlas looks at your threads, and at your mail, chat and calendar when it can reach them. It uses your Claude or ChatGPT plan once a day."),
+    note(`${main().name} looks at your threads, and at your mail, chat and calendar when it can reach them. It uses your Claude or ChatGPT plan once a day.`),
     tick("Every morning", on, (on) => change({ on })),
     on ? el("label", { className: "row" }, el("span", { textContent: "Time" }), el("input", { type: "time", value: at, required: true, onchange: (event) => event.target.value && change({ at: event.target.value }) })) : null,
     on ? tick("Also on weekends", weekends, (weekends) => change({ weekends })) : null,
-    el("button", { type: "button", className: "quiet", textContent: "Make one now", disabled: state.busy.atlas !== undefined, onclick: () => attempt(async () => { await api("POST", "/api/morning"); flash("Atlas is on it. A card shows when it is ready.") }) }))
+    el("button", { type: "button", className: "quiet", textContent: "Make one now", disabled: state.busy.atlas !== undefined, onclick: () => attempt(async () => { await api("POST", "/api/morning"); flash(`${main().name} is on it. A card shows when it is ready.`) }) }))
 }
 const looks = () => fold("Look and notices", "",
   touch || (small && !app) ? null : pickOne("Size", prefs.size, { 0.9: "Tiny", 1: "Small", 1.15: "Medium", 1.3: "Large" }, (size) => prefer({ size: Number(size) })),
@@ -628,9 +632,9 @@ let journal = null
 const readJournal = async () => { journal = (await api("GET", "/api/journal").catch(() => [])).slice(-60).reverse(); render() }
 const lasted = (seconds) => seconds === undefined ? "" : seconds < 90 ? ` · ${seconds} s` : ` · ${Math.round(seconds / 60)} min`
 const activity = () => fold("Activity", "",
-  note("What happened, how long it took and what failed. It stays on this computer, without the words you say. You can also ask Atlas: “What went wrong in Relay today?”"),
-  journal?.length ? el("div", { className: "log" }, ...journal.map(({ about, at, kind, seconds, text }) => el("div", { className: kind === "problem" ? "bad" : "" },
-    el("small", { textContent: new Date(at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }), el("span", { textContent: `${text}${about ? `: ${about}` : ""}${lasted(seconds)}` })))) : journal ? note("Nothing yet.") : null,
+  note(`What happened, how long it took and what failed. It stays on this computer, without the words you say. You can also ask ${main().name}: “What went wrong in Relay today?”`),
+  journal?.length ? el("div", { className: "log" }, ...journal.map(({ about, at, change, kind, seconds, text }) => el("div", { className: kind === "problem" ? "bad" : "" },
+    el("small", { textContent: new Date(at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }), el("span", {}, `${text}${about ? `: ${about}` : ""}${lasted(seconds)}`, change ? el("button", { type: "button", className: "plain", textContent: "Undo", onclick: () => attempt(async () => { await api("POST", `/api/changes/${change}/undo`); await refresh(); await readJournal() }) }) : null)))) : journal ? note("Nothing yet.") : null,
   journal?.length ? el("button", { type: "button", className: "quiet", textContent: "Copy a report", title: "Without the names of your threads",
     onclick: () => toClipboard([`Relay ${state.version}, ${app ? "Mac app" : small ? "T3 Code" : "browser"}`, ...journal.map(({ at, seconds, text }) => `${at} ${text}${lasted(seconds)}`)].join("\n")).then(() => flash("Copied to clipboard. Read it before you share it."), () => say("The browser did not allow copying.")) }) : null)
 const settings = (who, works, now) => {
@@ -660,7 +664,7 @@ const settings = (who, works, now) => {
     activity(),
     el("div", { className: "row ends" },
       !works && app ? link("Connect T3 Code", () => connect()) : null,
-      ["atlas", "kit"].includes(who.id) ? null : link(`Remove ${who.name}`, () => confirm(`Remove ${who.name}? The thread moves to Settled in T3 Code.`) && attempt(() => api("DELETE", `/api/contacts/${who.id}`))),
+      who === main() ? null : link(`Remove ${who.name}`, () => confirm(`Remove ${who.name}? You can undo it under Activity.`) && attempt(() => api("DELETE", `/api/contacts/${who.id}`))),
       el("small", { textContent: `Relay ${state.version}` }))
   ]
 }
@@ -948,7 +952,7 @@ const dial = async (from = "") => {
       }
       if (event.type === "line") { mine[event.from] = event.text; mine.done[event.from] = true; refresh() }
       if (event.type === "copy") copied(event.text)
-      if (event.type === "created" || event.type === "work" || event.type === "working") await refresh()
+      if (event.type === "work" || event.type === "working") await refresh()
       if (event.type === "open") openThread(event.address)
       if (event.type === "transfer") { await refresh(); return choose(event.contactId) }
       if (event.type === "fault") say(event.text)
@@ -1016,7 +1020,7 @@ const exchange = async (body) => {
         showReply()
         if (event.audio) { const bytes = Uint8Array.from(atob(event.audio), (c) => c.charCodeAt(0)); order = order.then(() => live === mine && play(bytes.buffer)) }
       }
-      if (event.type === "created" || event.type === "say") await refresh()
+      if (event.type === "say") await refresh()
       if (event.type === "open") openThread(event.address)
       if (event.type === "copy") copied(event.text)
       if (event.type === "transfer") return choose(event.contactId)

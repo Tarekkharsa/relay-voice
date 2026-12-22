@@ -70,6 +70,8 @@ export class Api extends HttpApi.make("relay").add(
     HttpApiEndpoint.delete("dropScreen", "/api/screen", { error: refused }),
     /** The activity log, oldest first. */
     HttpApiEndpoint.get("journal", "/api/journal", { success: Schema.Array(Entry) }),
+    /** Take a change of a bot back. Only the ones that still have `change` in the log can be. */
+    HttpApiEndpoint.post("undo", "/api/changes/:id/undo", { params: id, error: refused }),
     /** A page tells what went wrong in it, such as a microphone that is not allowed. */
     HttpApiEndpoint.post("trouble", "/api/journal", { payload: Schema.Struct({ text: Schema.NonEmptyString }) }),
     /** Install the newest Relay. It starts again by itself, and open pages load the new one. */
@@ -77,7 +79,7 @@ export class Api extends HttpApi.make("relay").add(
     HttpApiEndpoint.patch("morning", "/api/morning", { payload: Schema.Struct({ on: Schema.optionalKey(Schema.Boolean), at: Schema.optionalKey(Morning.fields.at), weekends: Schema.optionalKey(Schema.Boolean) }), error: refused }),
     /** Make a morning brief right now. */
     HttpApiEndpoint.post("brief", "/api/morning", { error: refused }),
-    /** Answer the question of a thread that waits: an option's `value`, or other words. */
+    /** Answer the question of a thread or a bot that waits: an option's `value`, or other words. */
     HttpApiEndpoint.post("answer", "/api/needs", { payload: Schema.Struct({ id: Schema.String, answer: Schema.NonEmptyString }), error: refused }),
     /**
      * Relay's own sign-in to T3 Code: its page, where the user decides, and a code to paste there. With `access`, this

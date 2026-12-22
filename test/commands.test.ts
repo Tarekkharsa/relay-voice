@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { hear, isSmall } from "../src/Commands.ts"
 import { firstContacts } from "../src/People.ts"
 
-const [atlas, kit] = firstContacts as [typeof firstContacts[0], typeof firstContacts[0]]
+const atlas = firstContacts[0]!, kit = { ...atlas, id: "kit", name: "Kit" }
 const nora = { ...kit!, id: "n", name: "Nora Quill" }
 const say = (words: string, busy = false) => hear(words, { who: atlas!, contacts: [atlas!, kit!, nora], busy, newest: nora })
 
@@ -25,4 +25,12 @@ test("stop reaches a desk only while it works", () => {
 test("small words ask for nothing", () => {
   for (const words of ["Okay.", "Mm-hmm", "Yes, thank you", "Hurry up", ""]) assert.ok(isSmall(words), words)
   for (const words of ["Yes, settle it", "Okay do that", "Stop that"]) assert.equal(isSmall(words), false, words)
+})
+
+test("only a clear yes or no answers a bot that wants to change something", () => {
+  const answer = (words: string) => hear(words, { who: atlas, contacts: [atlas, kit], busy: false, newest: undefined, asks: true })?.type
+  for (const words of ["Yes.", "Yes please", "Okay, do it.", "Yeah, go ahead!", "Sure, create her", "Sounds good, thank you.", "Ja", "Perfect."]) assert.equal(answer(words), "yes", words)
+  for (const words of ["No.", "No thanks", "Nope, cancel that", "Never mind", "Don't do it", "Stop", "Nein"]) assert.equal(["no", "stop"].includes(answer(words) ?? ""), words !== "Stop", words)
+  for (const words of ["Yes, but make her British", "Yes and call her Nora", "Is it okay?", "No, make her slower", "Hello", "Thanks", "Maybe", "I said yes to the other thread"]) assert.equal(answer(words), undefined, words)
+  assert.equal(hear("Yes", { who: atlas, contacts: [atlas], busy: false, newest: undefined }), undefined, "nobody asked")
 })
