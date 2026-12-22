@@ -1,11 +1,12 @@
 // The Mac app for real, on a Mac: how big its window is, where it grows, and that a drag is not a click.
 // Usage: node test/mac.mjs <folder for screenshots>. It builds the app into a folder of its own, with a made-up Relay.
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { extname, join } from "node:path"
+import { promisify } from "node:util"
 
 const web = join(import.meta.dirname, "..", "web"), looks = process.argv[2], home = mkdtempSync(join(tmpdir(), "relay-mac-"))
 mkdirSync(looks, { recursive: true })
@@ -45,26 +46,28 @@ for window in windows where window[kCGWindowOwnerName as String] as? String == "
   let box = CGRect(dictionaryRepresentation: window[kCGWindowBounds as String] as! CFDictionary)!
   print("[\\(box.minX),\\(box.minY),\\(box.width),\\(box.height),\\(NSScreen.main!.frame.width)]")
 }`)
-execFileSync("xcrun", ["swiftc", join(home, "hand.swift"), "-o", join(home, "hand")], { stdio: "inherit" })
+execFileSync("xcrun", ["swiftc", join(home, "hand.swift"), "-o", join(home, "hand")], { stdio: "inherit", timeout: 90_000 })
 const hand = (...at) => {
-  const [x, y, width, height, screen] = JSON.parse(execFileSync(join(home, "hand"), at.map(String)).toString().split("\n")[0] || "[]")
+  const [x, y, width, height, screen] = JSON.parse(execFileSync(join(home, "hand"), at.map(String), { timeout: 10_000 }).toString().split("\n")[0] || "[]")
   return { x, y, width, height, right: x + width, screen }
 }
 const until = async (what, right) => {
   let box
   for (let i = 0; i < 60; i++, await later(250)) if (right((box = hand()))) {
     await later(400)
-    spawnSync("screencapture", ["-x", join(looks, `${what.replaceAll(" ", "-")}.png`)])
+    spawnSync("screencapture", ["-x", join(looks, `${what.replaceAll(" ", "-")}.png`)], { timeout: 10_000 })
     console.log(what, JSON.stringify(box))
     return box
   }
-  spawnSync("screencapture", ["-x", join(looks, "failed.png")])
+  spawnSync("screencapture", ["-x", join(looks, "failed.png")], { timeout: 10_000 })
   assert.fail(`${what}: ${JSON.stringify(box)}`)
 }
 const narrow = ({ width, height }) => width === 184 && height === 44, wide = ({ width, height }) => width === 280 && height > 100
 
 try {
-  execFileSync("sh", [join(web, "mac", "install.sh"), "http://localhost:4899"], { stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, HOME: home } })
+  // Not the waiting kind: the installer asks this same program for its files.
+  const { stdout } = await promisify(execFile)("sh", [join(web, "mac", "install.sh"), "http://localhost:4899"], { timeout: 90_000, env: { ...process.env, HOME: home } })
+  console.log(stdout.trim())
   const first = await until("closed", narrow)
   state.needs = [question]
   const card = await until("card", wide)
@@ -88,7 +91,7 @@ try {
   assert.equal((await until("bots on the left", wide)).x, moved.x, "on the left of the screen it grows to the right")
   console.log("The Mac app works.")
 } finally {
-  spawnSync("osascript", ["-e", 'tell application id "app.relay.pill" to quit'])
+  spawnSync("osascript", ["-e", 'tell application id "app.relay.pill" to quit'], { timeout: 10_000 })
   relay.close()
   relay.closeAllConnections()
 }

@@ -13,6 +13,7 @@ concurrency:
 jobs:
   mac:
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -30,6 +31,7 @@ jobs:
       - name: The Mac app builds
         run: xcrun swiftc -O -swift-version 5 web/mac/Relay.swift -o /tmp/Relay
       - name: The Mac app opens, grows and moves
+        timeout-minutes: 4
         run: node test/mac.mjs /tmp/looks
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
