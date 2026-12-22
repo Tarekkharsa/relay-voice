@@ -13,6 +13,7 @@ import { config } from "./Config.ts"
 import { CallEvent, TurnEvent } from "./Domain.ts"
 import { Door } from "./Door.ts"
 import { Ears } from "./Ears.ts"
+import { Integrations } from "./Integrations.ts"
 import { Journal } from "./Journal.ts"
 import { Mornings } from "./Mornings.ts"
 import { Needs } from "./Needs.ts"
@@ -40,6 +41,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
   const journal = yield* Journal
   const morning = yield* Mornings
   const update = yield* Update
+  const integrations = yield* Integrations
   const waiting = Effect.zipWith(needs.all, morning.brief, (all, brief) => brief === undefined ? all : [...all, brief])
   const goOn = yield* Ref.make<{ readonly step: typeof GoOn.Type; readonly until: number } | undefined>(undefined)
   return handlers.handleAll({
@@ -74,12 +76,22 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
       yield* needs.answer(payload.id, payload.answer).pipe(Effect.mapError(refuse))
       yield* journal.note("thread", "You answered a thread", about === undefined ? {} : { about })
     }),
+    integrations: () => integrations.all.pipe(Effect.mapError(refuse)),
+    integrate: Effect.fn(function*({ params, payload: { reach } }) {
+      const done = yield* integrations.change(params.id, reach).pipe(Effect.mapError(refuse))
+      if (done) yield* journal.note("relay", `You turned ${reach === "off" ? "off" : "on"} a tool`, { about: `${params.id.replace("server:", "")}${reach === "look" ? " (look only)" : ""}` })
+      return { done }
+    }),
+    getScreen: () => integrations.install.pipe(Effect.mapError(refuse)),
+    dropScreen: () => integrations.remove.pipe(Effect.mapError(refuse)),
     journal: () => journal.all,
     trouble: ({ payload }) => journal.note("problem", payload.text),
     update: () => Effect.andThen(journal.note("relay", "You started an update"), update.install).pipe(Effect.mapError(refuse)),
     morning: ({ payload }) => morning.change(payload).pipe(Effect.mapError(refuse)),
     brief: () => morning.now.pipe(Effect.mapError(refuse)),
-    connect: Effect.fn(function*({ payload: { access, inBrowser }, request }) {
+    connect: Effect.fn(function*({ payload: { access, inBrowser, tools }, request }) {
+      if (tools === true && (yield* t3.most.pipe(Effect.orElseSucceed(() => undefined))) === "full-access") return yield* Effect.as(integrations.goOn, {})
+      const keep = tools === true ? yield* t3.access : undefined
       if (access !== undefined && (yield* t3.status).state === "ready" && (yield* t3.allow(access).pipe(Effect.mapError(refuse)))) return {}
       if (inBrowser === true) return { browser: true }
       // T3 sends the browser back to where it is now. "localhost" does not prove the browser is on this computer:
@@ -92,7 +104,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
         return yield* new Refused({ message: `T3 Code has no address this device can open. Do this step once on the computer where Relay runs, at http://localhost:${config.port}.` })
       }
       const url = yield* Effect.firstSuccessOf(
-        addresses.map((address) => t3.signIn({ t3: address, relay: `${isHere(host) ? "http" : "https"}://${host}` }))
+        addresses.map((address) => t3.signIn({ t3: address, relay: `${isHere(host) ? "http" : "https"}://${host}`, keep }))
       ).pipe(Effect.mapError(refuse))
       // The user picks the access on T3 Code's page. A code for less would make "Full access" fail there.
       const code = yield* t3.code(access ?? "full-access")
@@ -152,11 +164,12 @@ const Live = HttpRouter.use(Effect.fnUntraced(function*(router) {
 /** T3 sends the browser here after the user approved Relay, or did not. */
 const Back = HttpRouter.use(Effect.fnUntraced(function*(router) {
   const t3 = yield* T3
+  const integrations = yield* Integrations
   yield* router.add("GET", "/t3/back", Effect.gen(function*() {
     const back = yield* HttpRouter.schemaParams(Schema.Struct({ code: Schema.optional(Schema.String), state: Schema.optional(Schema.String) }))
     const problem = back.code === undefined || back.state === undefined
       ? "T3 Code was not connected."
-      : yield* t3.signedIn({ code: back.code, state: back.state }).pipe(Effect.as(""), Effect.catch(({ message }) => Effect.succeed(message)))
+      : yield* t3.signedIn({ code: back.code, state: back.state }).pipe(Effect.andThen(integrations.goOn), Effect.as(""), Effect.catch(({ message }) => Effect.succeed(message)))
     return HttpServerResponse.redirect(problem === "" ? "/?t3=connected" : `/?problem=${encodeURIComponent(problem)}`)
   }))
 }))

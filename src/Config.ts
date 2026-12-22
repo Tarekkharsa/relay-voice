@@ -1,13 +1,23 @@
 /** Settings with working defaults. Override any of them with an environment variable. */
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 
 const root = join(import.meta.dirname, "..")
 const env = process.env
 /** The desktop app of T3 Code always keeps its command here. Only some computers also have it in their PATH. */
 const t3App = join(homedir(), ".t3", "bin", "t3")
 const t3InPath = (env.PATH ?? "").split(delimiter).some((folder) => folder !== "" && existsSync(join(folder, "t3")))
+/** A command, found every time, because the user can install it while Relay runs. */
+export const inPath = (name: string): string | undefined =>
+  [...(env.PATH ?? "").split(delimiter), join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"].filter((folder) => folder !== "").map((folder) => join(folder, name)).find((file) => existsSync(file))
+/** agent-desktop by Vercel Labs, which sees the screen and uses the apps on it. */
+const screenVersion = "1.4.1"
+const screenFile = ({
+  "darwin-arm64": ["aarch64-apple-darwin", "2954c39e95c9091092f3a7422be3c996cb272022dcc4e1bbe4ebb2263f61c038"],
+  "linux-x64": ["x86_64-unknown-linux-gnu", "c23fe4e4bcc59dc3775482a623c73c7984c62b2f8dd0ffdec0a92e6bebff6605"],
+  "linux-arm64": ["aarch64-unknown-linux-gnu", "f249f9fe0ed4018eca51803b10d59a97daf9187c18c86d6b7d395b39f7dadc06"]
+} as Record<string, [string, string] | undefined>)[`${process.platform}-${process.arch}`]
 const savedFile = env.RELAY_FILE ?? join(root, "data", "relay.json")
 
 export const config = {
@@ -25,6 +35,15 @@ export const config = {
   openAiModel: env.RELAY_OPENAI_MODEL ?? "gpt-live-1.2",
   emptyDir: join(root, "data", "empty"),
   modelsDir: join(root, "vendor", "models"),
+  screen: {
+    version: screenVersion,
+    /** Next to what Relay remembers, so an update keeps it and `relay uninstall` takes it away. */
+    folder: join(dirname(savedFile), "extras", "agent-desktop"),
+    file: screenFile === undefined ? undefined : {
+      url: `${env.RELAY_SCREEN_KIT ?? `https://github.com/vercel-labs/agent-desktop/releases/download/v${screenVersion}`}/agent-desktop-v${screenVersion}-${screenFile[0]}.tar.gz`,
+      sum: screenFile[1]
+    }
+  },
   codex: { command: env.RELAY_CODEX ?? "codex", model: env.RELAY_CODEX_MODEL ?? "gpt-6-luna" },
   t3: env.RELAY_T3 ?? (!t3InPath && existsSync(t3App) ? t3App : "t3"),
   /** Where T3 Code listens on this computer. */

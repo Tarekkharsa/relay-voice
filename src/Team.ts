@@ -34,6 +34,9 @@ export class Team extends Context.Service<Team, {
    * wait: when this is interrupted the bot works on, and its answer arrives through `letters`.
    */
   readonly ask: (who: Contact, brief: Brief, text: string) => Effect.Effect<string | undefined, T3Error | StoreError>
+  /** Relay's own project in T3 Code. `office` makes it when it is not there yet. */
+  readonly project: Effect.Effect<string | undefined, T3Error>
+  readonly office: Effect.Effect<string, T3Error>
   readonly stop: (who: Contact) => Effect.Effect<void, T3Error>
   /** Put a removed bot's thread away in T3 Code. Its files stay. */
   readonly retire: (who: Contact) => Effect.Effect<void>
@@ -131,6 +134,9 @@ const apps = ["Slack", "Gmail", "Calendar", "Drive", "Jira", "Confluence", "Kiba
 export const stepOf = ({ text, type }: { readonly type: string; readonly text?: string | null | undefined }): string | undefined => {
   const tool = /"toolName":"([^"]+)"/.exec(text ?? "")?.[1]
   if (tool === undefined) return steps[type]
+  if (/desktop_(snapshot|find|get|is|screenshot|list|wait|permissions)/.test(tool)) return "Looking at your screen"
+  if (/desktop_/.test(tool)) return "Using an app"
+  if (/claude-in-chrome/.test(tool)) return "Working in Chrome"
   const own = t3Steps.find(([name]) => name.test(tool))
   if (own !== undefined) return own[1]
   // Executor's tools carry the app only in what they are asked to do.
@@ -194,7 +200,7 @@ const make = Effect.gen(function*() {
     if (model === undefined) return yield* new T3Error({ why: "refused", message: "Your bots need Claude or Codex. Sign in to one of them in T3 Code, then ask again." })
     const folder = join("bots", folderOf(who))
     yield* files.makeDirectory(join(config.home, folder), { recursive: true }).pipe(Effect.ignore)
-    const access = yield* t3.access
+    const access = yield* t3.access, { tools = 0 } = yield* store.get
     const sent = yield* t3.tool("t3_thread_launch", {
       projectId,
       title: `${who.name} (Relay)`,
@@ -202,7 +208,7 @@ const make = Effect.gen(function*() {
       modelSelection: model,
       message: `${about}\n\n${before}${reach(access)}\n\nYour own folder is ${folder}/. Read ${folder}/MEMORY.md first if it exists.\n\n---\n\n${text}`
     }, Sent)
-    yield* setDesk(who.id, () => ({ threadId: sent.threadId, link: sent.link ?? "", heard: "", about: fingerprint(about), access }))
+    yield* setDesk(who.id, () => ({ threadId: sent.threadId, link: sent.link ?? "", heard: "", about: fingerprint(about), access, tools }))
     yield* hide(sent.threadId)
     return sent.runId
   })
@@ -230,8 +236,8 @@ const make = Effect.gen(function*() {
       // One at a time for each bot, so two quick requests cannot open two desks.
       const run = yield* Effect.uninterruptible(Effect.gen(function*() {
         const who = (yield* contact(from.id)) ?? from
-        // T3 Code never changes the access of a thread for Relay, so the bot moves to a new one. Work goes first.
-        const moves = who.desk !== undefined && (who.desk.access ?? "auto") !== (yield* t3.access) && (yield* Ref.get(busy))[from.id] === undefined
+        // A thread keeps the access and the tools it started with, so the bot moves to a new one. Work goes first.
+        const moves = who.desk !== undefined && ((who.desk.access ?? "auto") !== (yield* t3.access) || (who.desk.tools ?? 0) !== ((yield* store.get).tools ?? 0)) && (yield* Ref.get(busy))[from.id] === undefined
         if (moves) yield* retire(who)
         const runId = yield* who.desk === undefined || moves
           ? start(who, brief, text)
@@ -308,6 +314,8 @@ const make = Effect.gen(function*() {
   return Team.of({
     ready: Effect.map(t3.status, ({ state }) => state === "ready"),
     busy: Ref.get(busy),
+    project: findProject,
+    office,
     ask,
     stop: Effect.fn("Team.stop")(function*(who) {
       const desk = (yield* contact(who.id))?.desk

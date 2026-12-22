@@ -12,6 +12,8 @@ const state = {
   morning: { on: false, at: "09:00", weekends: false }, voices: [{ id: "v", label: "Heart" }], calls: { state: "off", text: "" },
   ears: { state: "ready", text: "" }, voice: { state: "ready", text: "" }, t3: { state: "ready", text: "", access: "auto" }
 }
+const tools = [{ id: "screen", state: "missing", reach: "off" }, { id: "chrome", state: "missing", reach: "on" }, { id: "apps", state: "ready", reach: "off" }, { id: "server:linear", state: "ready", reach: "on" }]
+let allowed = false
 const asked = [], details = "All good, see [Login fix](t3-thread://v2/env/a).\n\n- first\n- second\n\n<img src=x onerror=alert(1)>"
 let fails = false
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" }
@@ -21,9 +23,16 @@ const relay = createServer(async (request, response) => {
   const { method, url } = request, json = (value) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value))
   if (url === "/api/state") return json(state)
   if (url === "/api/journal" && method === "GET") return json([{ at: "2026-12-22T08:00:00Z", kind: "work", text: "Atlas worked", seconds: 12, about: "Secret plan" }, { at: "2026-12-22T08:01:00Z", kind: "problem", text: "OpenAI did not answer." }])
+  if (url === "/api/integrations") return json(tools)
   if (url.startsWith("/api/")) asked.push(`${method} ${url} ${body}`)
   if (url === "/api/update") state.update = { version: "2.0.0", state: "installing" }
   if (url === "/api/morning" && method === "PATCH") Object.assign(state.morning, JSON.parse(body))
+  if (url === "/api/screen") Object.assign(tools[0], method === "POST" ? { state: "ready", version: "1.4.1", allowed: {} } : { state: "missing" })
+  if (url.startsWith("/api/integrations/")) {
+    const tool = tools.find(({ id }) => id === decodeURIComponent(url.slice(18)))
+    if (allowed) tool.reach = JSON.parse(body).reach
+    return json({ done: allowed })
+  }
   if (!url.endsWith("/turn")) {
     if (url.startsWith("/api/")) return json({})
     try {
@@ -161,6 +170,29 @@ try {
   await page.click("label:has-text('Every morning') input")
   await page.waitForSelector("input[type=time]")
   assert.ok(asked.includes('PATCH /api/morning {"on":true}'))
+  // Integrations: what is there, getting what is missing, and the one step in T3 Code.
+  await page.click("summary:has-text('Integrations')")
+  const item = (name) => page.locator(`.item:has(b:text-is("${name}"))`)
+  await item("Your Chrome").getByText("Not installed").waitFor()
+  await page.click("text=Get the extension")
+  assert.deepEqual(await told("link"), ["https://claude.ai/chrome"])
+  await item("Your screen").getByText("Install", { exact: true }).click()
+  await item("Your screen").getByText("Installed: agent-desktop 1.4.1").waitFor()
+  await item("Your screen").locator("select").selectOption("look")
+  await page.click("text=Allow it")
+  assert.ok(asked.some((line) => line === 'POST /api/t3 {"tools":true,"inBrowser":true}'))
+  Object.assign(tools[0], { reach: "look", allowed: { see: false, use: true } })
+  allowed = true
+  await next()
+  await page.waitForSelector("text=Allow it", { state: "detached" })
+  await item("Your screen").getByText("turn on T3 Code under Screen Recording").waitFor()
+  await item("Your apps").locator("input").check()
+  await page.click("label:has-text('linear') input")
+  await page.waitForSelector("summary:has-text('Integrations') >> text=2 on")
+  assert.deepEqual(tools.map(({ reach }) => reach), ["look", "on", "on", "off"])
+  await item("Your screen").getByText("Try it", { exact: true }).click()
+  assert.ok(asked.some((line) => /turn Take a screenshot/.test(line)))
+  await page.click("#gear")
   await page.click("summary:has-text('Look and notices')")
   await page.selectOption("label:has-text('Size') select", "1.3")
   assert.equal((await told("zoom")).at(-1), 1.3)

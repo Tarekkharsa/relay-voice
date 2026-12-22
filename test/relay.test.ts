@@ -28,7 +28,7 @@ const noDesks: Desks = {
   ready: Effect.succeed(false),
   busy: Effect.succeed({}),
   ask: () => Effect.die("no desk expected"),
-  stop: () => Effect.void,
+  project: Effect.succeed("p"), office: Effect.succeed("p"), stop: () => Effect.void,
   retire: () => Effect.void,
   letters: Effect.never
 }

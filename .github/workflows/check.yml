@@ -25,6 +25,8 @@ jobs:
       - run: pnpm test
       - name: Hex starts
         run: node test/hex.mjs
+      - name: The screen tool installs and answers
+        run: node test/screen.mjs
   # What a new user does first, in Safari's engine, in Chrome, and in the browser inside T3 Code.
   first-start:
     strategy:

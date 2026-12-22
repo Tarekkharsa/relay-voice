@@ -123,8 +123,8 @@ case ${1:-open} in
     # Hands back Relay's key for T3 Code before the file with the key goes.
     # Only from this one: the address can also lead to a Relay on another computer.
     if running; then
-      # The same for the address that "Use on phone" made.
-      for part in t3 phone; do curl -fs -o /dev/null --max-time 15 -X DELETE -H "x-relay: 1" "$address/api/$part" 2>/dev/null || true; done
+      # The same for the screen tool in T3 Code, which needs that key, and the address that "Use on phone" made.
+      for part in screen t3 phone; do curl -fs -o /dev/null --max-time 15 -X DELETE -H "x-relay: 1" "$address/api/$part" 2>/dev/null || true; done
     fi
     stop
     if [ -e "$unit" ]; then rm -f "$unit"; systemctl --user daemon-reload 2>/dev/null || true; fi

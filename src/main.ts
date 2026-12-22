@@ -5,6 +5,7 @@ import * as Calls from "./Calls.ts"
 import { config } from "./Config.ts"
 import * as Door from "./Door.ts"
 import * as Ears from "./Ears.ts"
+import * as Integrations from "./Integrations.ts"
 import * as Journal from "./Journal.ts"
 import * as Mornings from "./Mornings.ts"
 import * as Needs from "./Needs.ts"
@@ -28,7 +29,7 @@ const Engines = Layer.mergeAll(
 
 const App = Server.layer.pipe(
   Layer.provide([Door.layer, Plug.layer]),
-  Layer.provide([Away.layer, Mornings.layer, Update.layer]),
+  Layer.provide([Away.layer, Integrations.layer, Mornings.layer, Update.layer]),
   Layer.provide(Relay.layer),
   Layer.provide(Engines),
   Layer.provide([Store.layer, T3.layer, Journal.layer]),

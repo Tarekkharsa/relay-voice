@@ -21,7 +21,9 @@ export const Desk = Schema.Struct({
   /** Who the bot was told to be. When this changes, Relay tells it again. */
   about: Schema.String,
   /** The access it was started with, which cannot change later. A missing one is "auto". */
-  access: Schema.optionalKey(Access)
+  access: Schema.optionalKey(Access),
+  /** Which set of tools it was started with. It keeps those too. */
+  tools: Schema.optionalKey(Schema.Number)
 })
 export type Desk = typeof Desk.Type
 
@@ -104,6 +106,23 @@ export const Entry = Schema.Struct({
 })
 export type Entry = typeof Entry.Type
 
+/** How far a tool may go. `look` and `act` are for the screen, and everything else is on or off. */
+export const Reach = Schema.Literals(["off", "look", "act", "on"])
+export type Reach = typeof Reach.Type
+
+/** Something the bots can use besides T3 Code. */
+export const Integration = Schema.Struct({
+  /** "screen", "chrome", "apps", or "server:" and the name of a tool server in T3 Code. */
+  id: Schema.String,
+  /** `impossible` means that it does not exist for this kind of computer. */
+  state: Schema.Literals(["missing", "installing", "failed", "ready", "impossible"]),
+  reach: Reach,
+  version: Schema.optionalKey(Schema.String),
+  /** Only on a Mac: whether macOS lets T3 Code see the screen and use the apps on it. Empty until a bot has started. */
+  allowed: Schema.optionalKey(Schema.Struct({ see: Schema.optionalKey(Schema.Boolean), use: Schema.optionalKey(Schema.Boolean) }))
+})
+export type Integration = typeof Integration.Type
+
 /** A Relay that can be installed. */
 export const Newer = Schema.Struct({ version: Schema.String, state: Schema.Literals(["ready", "installing", "failed"]) })
 export type Newer = typeof Newer.Type
@@ -124,7 +143,9 @@ export const Saved = Schema.Struct({
   messages: Schema.Array(Message),
   /** How the user pays for live voice. Without it, voice stays on this computer. */
   live: Schema.optionalKey(LiveWay),
-  morning: Schema.optionalKey(Morning)
+  morning: Schema.optionalKey(Morning),
+  /** Goes up each time the user changes what the bots can use. */
+  tools: Schema.optionalKey(Schema.Number)
 })
 export type Saved = typeof Saved.Type
 

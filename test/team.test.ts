@@ -59,7 +59,7 @@ const fakeT3 = () => {
   })
   let access: Access = "auto"
   const service = T3.of({
-    access: Effect.sync(() => access), allow: (wanted) => Effect.sync(() => { access = wanted; return true }),
+    most: Effect.succeed("full-access"), access: Effect.sync(() => access), allow: (wanted) => Effect.sync(() => { access = wanted; return true }),
     status: Effect.succeed({ state: "ready", text: "" }),
     signIn: () => Effect.die("no"), signedIn: () => Effect.die("no"), signOut: Effect.void, code: () => Effect.succeed(undefined),
     tool: (name, args, schema) => Effect.flatMap(answer(name, args), (value) => Effect.orDie(Schema.decodeUnknownEffect(schema)(value)))
@@ -113,6 +113,26 @@ test("a bot gets one lasting desk, takes new words into its work, and late answe
   fake.run("t1")
   fake.finish("t1", "The helpers are done.")
   await run(fake, (team) => Effect.map(team.letters, (letter) => assert.equal(letter.text, "The helpers are done.")))
+})
+
+test("a bot moves to a new desk when the user changes its tools", async () => {
+  const fake = fakeT3()
+  await run(fake, (team, store) => Effect.gen(function*() {
+    const kit = Effect.map(store.get, ({ contacts }) => contacts.find((c) => c.id === "kit")!)
+    yield* store.modify((saved) => [undefined, { ...saved, tools: 0, contacts: saved.contacts.map(({ desk: _, ...c }) => c) }])
+    const ask = Effect.fnUntraced(function*(thread: string) {
+      const asked = yield* Effect.forkChild(team.ask(yield* kit, brief, "Hi"))
+      yield* Effect.sleep("40 millis")
+      fake.finish(thread, "Hello.")
+      assert.equal(yield* Fiber.join(asked), "Hello.")
+    })
+    yield* ask("t1")
+    yield* ask("t1")
+    yield* store.modify((saved) => [undefined, { ...saved, tools: 1 }])
+    yield* ask("t2")
+    yield* ask("t2")
+    assert.equal(fake.named("t3_thread_launch").length, 2)
+  }))
 })
 
 test("a bot moves to a new desk when the user changes its access", async () => {

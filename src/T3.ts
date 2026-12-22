@@ -18,12 +18,15 @@ export class T3Error extends Schema.TaggedError<T3Error>()("T3Error", {
 
 export class T3 extends Context.Service<T3, {
   readonly status: Effect.Effect<Status>
+  /** The most that T3 Code allows Relay. */
+  readonly most: Effect.Effect<Access, T3Error>
   /** What Relay's bots may do. */
   readonly access: Effect.Effect<Access>
   /** Change that. The answer is false when T3 Code never allowed this much, and the user has to approve it there first. */
   readonly allow: (wanted: Access) => Effect.Effect<boolean, T3Error>
   /** The page where the user approves Relay. `t3` and `relay` are the addresses the user's browser can open. */
-  readonly signIn: (at: { readonly t3: string; readonly relay: string }) => Effect.Effect<string, T3Error>
+  /** With `keep`, more access is only for Relay itself, and the bots stay at that level. */
+  readonly signIn: (at: { readonly t3: string; readonly relay: string; readonly keep?: Access | undefined }) => Effect.Effect<string, T3Error>
   /** A code for that page, good once and for ten minutes, or nothing. The user still approves there. */
   readonly code: (wanted: Access) => Effect.Effect<string | undefined>
   /** T3 sends the browser back here after the user approved. */
@@ -82,7 +85,7 @@ const make = Effect.gen(function*() {
     yield* Ref.set(key, Option.some(now))
   })
   const forget = Ref.set(key, Option.none()).pipe(Effect.andThen(files.remove(config.t3KeyFile)), Effect.ignore)
-  const asked = yield* Ref.make<Option.Option<{ base: string; back: string; clientId: string; secret: string; state: string }>>(Option.none())
+  const asked = yield* Ref.make<Option.Option<{ base: string; back: string; clientId: string; secret: string; state: string; keep: Access | undefined }>>(Option.none())
 
   const send = (request: HttpClientRequest.HttpClientRequest, patience: `${number} seconds` = "15 seconds") =>
     http.execute(request).pipe(
@@ -96,7 +99,7 @@ const make = Effect.gen(function*() {
       : Schema.decodeEffect(schema)(text).pipe(Effect.mapError(() => strange))
 
   // --------------------------------------------------------------------------------------- sign-in
-  const signIn = Effect.fn("T3.signIn")(function*(at: { readonly t3: string; readonly relay: string }) {
+  const signIn = Effect.fn("T3.signIn")(function*(at: Parameters<T3["Service"]["signIn"]>[0]) {
     const back = `${at.relay}/t3/back`
     const { client_id } = yield* send(HttpClientRequest.post(`${at.t3}/oauth/mcp/register`).pipe(
       HttpClientRequest.bodyJsonUnsafe({
@@ -108,7 +111,7 @@ const make = Effect.gen(function*() {
       })
     )).pipe(Effect.flatMap(read(Registered)))
     const secret = randomBytes(48).toString("base64url"), state = randomBytes(24).toString("base64url")
-    yield* Ref.set(asked, Option.some({ base: at.t3, back, clientId: client_id, secret, state }))
+    yield* Ref.set(asked, Option.some({ base: at.t3, back, clientId: client_id, secret, state, keep: at.keep }))
     return `${at.t3}/oauth/mcp/authorize?${new URLSearchParams({
       response_type: "code",
       client_id,
@@ -127,7 +130,7 @@ const make = Effect.gen(function*() {
     if (Option.isNone(mine) || mine.value.state !== back.state) {
       return yield* new T3Error({ why: "signin", message: "That sign-in was not started here. Press Connect again." })
     }
-    const { base, clientId, secret } = mine.value
+    const { base, clientId, keep: level, secret } = mine.value
     const token = yield* send(HttpClientRequest.post(`${base}/oauth/mcp/token`).pipe(
       HttpClientRequest.bodyUrlParams({
         grant_type: "authorization_code",
@@ -141,7 +144,7 @@ const make = Effect.gen(function*() {
     if (token.scope !== undefined && !token.scope.includes("operate")) {
       return yield* new T3Error({ why: "signin", message: "“Read only” lets bots look but not work. Connect again and choose “Auto”." })
     }
-    const fresh = { base, clientId, token: token.access_token, until: (yield* Clock.currentTimeMillis) + token.expires_in * 1000 }
+    const fresh = { base, clientId, token: token.access_token, until: (yield* Clock.currentTimeMillis) + token.expires_in * 1000, ...(level === undefined ? {} : { access: level }) }
     const old = yield* Ref.get(key)
     yield* keep(fresh)
     yield* Ref.set(session, undefined)
@@ -231,6 +234,7 @@ const make = Effect.gen(function*() {
 
   return T3.of({
     signIn,
+    most,
     access: Effect.gen(function*() {
       const now = yield* Ref.get(key)
       const limit = Option.isNone(now) ? "auto" : yield* Effect.orElseSucceed(most, () => "auto" as const)

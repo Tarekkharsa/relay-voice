@@ -78,6 +78,12 @@ test("the sign-in is Relay's own, works once, and survives a restart of either s
       assert.equal(yield* t3.allow("auto"), true)
       assert.equal(yield* t3.access, "auto")
       assert.equal(yield* t3.allow("full-access"), true)
+      // Relay may get more for itself than its bots.
+      const own = new URL(yield* t3.signIn({ t3: base, relay: "http://localhost:4820", keep: "auto" })).searchParams
+      challenge = own.get("code_challenge")!
+      yield* t3.signedIn({ code: "good", state: own.get("state")! })
+      assert.deepEqual([yield* t3.most, yield* t3.access], ["full-access", "auto"])
+      assert.equal(yield* t3.allow("full-access"), true)
     }))
   await run((t3) =>
     Effect.gen(function*() {

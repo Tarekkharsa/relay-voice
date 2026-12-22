@@ -339,7 +339,7 @@ const panels = {
   },
   settings: {
     // Only what is shown, so a bot at work never empties a half-typed key.
-    data: (who, works) => [who.id, who.name, who.voice, who.speed, works, state.calls, state.key, ticket, pass, state.t3.access, tab(), floating && !small && told, state.computers, state.morning, prefs, journal, state.busy.atlas !== undefined],
+    data: (who, works) => [who.id, who.name, who.voice, who.speed, works, state.calls, state.key, ticket, pass, state.t3.access, tab(), floating && !small && told, state.computers, state.morning, prefs, journal, tools, wish, state.busy.atlas !== undefined],
     build: (who, works) => settings(who, works, tab())
   }
 }
@@ -513,6 +513,7 @@ const fold = (name, now, ...inside) => el("details", { className: "fold", open: 
     unfolded = event.currentTarget.parentElement.open ? null : name
     for (const other of $("panel").querySelectorAll(".fold")) other.open = other.dataset.name === unfolded
     if (unfolded === "Activity") readJournal()
+    if (unfolded === "Integrations") readTools()
     if (small) fit()
   } }, el("span", { textContent: name }), el("small", { textContent: now })), ...inside.filter(Boolean))
 const pickOne = (label, now, choices, onpick) => {
@@ -535,6 +536,84 @@ const looks = () => fold("Look and notices", "",
   small ? tick("Show replies while the bot talks", prefs.replies, (replies) => prefer({ replies })) : null,
   app ? tick("Notify me when a thread needs me", prefs.notify, (notify) => prefer({ notify })) : null,
   tick("Tell me when long work is done", prefs.done, (done) => prefer({ done })))
+/** What the bots can use besides T3 Code, read while the user looks at it. `null` until then. */
+let tools = null
+/** The change that waits until T3 Code gives Relay full access: { id, reach }. */
+let wish = null
+const readTools = async () => {
+  const found = await api("GET", "/api/integrations").catch((error) => { if (tools === null) say(error.message); return tools ?? [] })
+  // T3 Code allowed it on its own page, and Relay then made the change.
+  if (wish && found?.some(({ id, reach }) => id === wish.id && reach === wish.reach)) wish = pass = null
+  tools = found
+  render()
+}
+const reachOut = (id, reach) => attempt(async () => {
+  wish = null
+  if (!(await api("PATCH", `/api/integrations/${encodeURIComponent(id)}`, { reach })).done) wish = { id, reach }
+  await readTools()
+})
+const allowTools = () => attempt(async () => {
+  const { browser, url, code } = await api("POST", "/api/t3", { tools: true, ...(app ? { inBrowser: true } : {}) })
+  pass = url ? { url, code } : null
+  if (browser) await goOnInBrowser({ to: "t3", tools: true })
+  await readTools()
+})
+const getScreen = () => attempt(async () => {
+  const work = api("POST", "/api/screen")
+  await readTools()
+  await work.finally(readTools)
+})
+const tool = (name, { id, reach, state: is }, choices, ...inside) => {
+  let control = null
+  if (choices && is === "ready") {
+    control = Object.keys(choices).length > 2
+      ? el("select", { onchange: () => reachOut(id, control.value) }, ...Object.entries(choices).map(([value, textContent]) => el("option", { value, textContent })))
+      : el("input", { type: "checkbox", checked: reach !== "off", onchange: () => reachOut(id, control.checked ? "on" : "off") })
+    if (control.tagName === "SELECT") control.value = reach
+    control.setAttribute("aria-label", name)
+  }
+  return el("div", { className: "item" }, el("div", { className: "row" }, el("b", { textContent: name }), control ?? el("small", { textContent: { missing: "Not installed", installing: "Installing…", failed: "Not installed", impossible: "Not for this computer" }[is] ?? "On" })),
+    ...inside.filter(Boolean))
+}
+/** T3 Code changes tools only for a sign-in with full access, so the user allows that once. */
+const permit = () => !wish ? [] : [el("div", { className: "item ask" },
+  pass ? note("Paste this code in T3 Code: ", el("b", { textContent: pass.code ?? "" }), ", choose ", el("b", { textContent: "Full access" }), ", then press Approve.")
+    : note("To change tools, Relay needs full access in T3 Code, once. Your bots stay at ", el("b", { textContent: levels[state.t3.access] }), "."),
+  pass ? openT3(pass) : el("button", { type: "button", className: "main", textContent: "Allow it", onclick: allowTools }))]
+const site = (textContent, href) => el("a", { className: "quiet", href, target: "_blank", rel: "noreferrer", textContent, ...(app ? { onclick: (event) => { event.preventDefault(); app.postMessage({ link: href }) } } : {}) })
+const tryScreen = () => { show("said"); exchange("Take a screenshot of the window in front, and tell me in one sentence what you see. If something is not allowed, tell me exactly what to turn on.") }
+const macSays = ({ see, use }) => {
+  if (see && use) return null
+  const both = [use ? "" : "Accessibility", see ? "" : "Screen Recording"].filter(Boolean).join(" and ")
+  return note(...(see === undefined ? [] : [el("b", { textContent: "macOS blocks it. " })]), `In System Settings → Privacy & Security, turn on T3 Code under ${both}. Then press “Try it”.`)
+}
+const known = {
+  screen: (it) => tool("Your screen", it, { off: "Off", look: "Look only", act: "Look and use" },
+    note(`${it.reach === "act" ? "Bots can click and type in every app here." : "Bots can look at your apps when you ask."} What they see goes to Claude or ChatGPT.`),
+    it.state === "ready" && it.reach !== "off" && it.allowed ? macSays(it.allowed) : null,
+    it.state === "missing" || it.state === "failed" ? el("div", { className: "options" }, el("button", { type: "button", className: "main", textContent: it.state === "failed" ? "Try again" : "Install", onclick: getScreen }), site("What is it? 5 MB", "https://github.com/vercel-labs/agent-desktop")) : null,
+    it.state !== "ready" ? null : note(`Installed: agent-desktop ${it.version ?? ""} · `, link("Remove", () => confirm("Remove agent-desktop from this computer?") && attempt(async () => { await api("DELETE", "/api/screen"); await readTools() }))),
+    it.state !== "ready" || it.reach === "off" ? null : el("button", { type: "button", className: "quiet", textContent: "Try it", disabled: live !== null || phone !== null, onclick: tryScreen })),
+  chrome: (it) => tool("Your Chrome", it, null,
+    note("Pages where you are signed in, in your own browser. Only for bots on Claude."),
+    it.state === "ready" ? note("Installed. To turn it off, switch off the Claude extension in Chrome.")
+      : note("Needs the Claude extension. Bots have T3 Code's own browser too."),
+    it.state === "ready" ? null : site("Get the extension", "https://claude.ai/chrome")),
+  apps: (it) => tool("Your apps", it, { off: "Off", on: "On" },
+    note("Mail, calendar, chat and more, through Executor."),
+    it.state === "ready" ? note("Installed. Type “executor” in a terminal to choose the apps and what needs your OK.") : note("To install it, paste this in a terminal:"),
+    it.state === "ready" ? null : el("div", { className: "block" }, el("code", { textContent: getExecutor }), copyButton(getExecutor)),
+    it.state === "ready" ? null : site("What is Executor?", "https://executor.sh"))
+}
+const getExecutor = "curl -fsSL https://executor.sh/docs/install.sh | sh"
+const integrations = () => {
+  const others = tools?.filter(({ id }) => id.startsWith("server:")) ?? [], count = tools?.filter(({ reach, state }) => state === "ready" && reach !== "off").length
+  return fold("Integrations", tools ? `${count} on` : "",
+    ...permit(),
+    ...(tools ?? []).filter(({ id }) => known[id]).map((it) => known[it.id](it)),
+    others.length ? el("div", { className: "item" }, el("b", { textContent: "From T3 Code" }), ...others.map(({ id, reach }) => tick(id.slice(7), reach !== "off", (on) => reachOut(id, on ? "on" : "off")))) : null,
+    tools ? note("Only for your Relay bots, from their next task. Add more in T3 Code → Settings → Tools.") : note("Looking…"))
+}
 /** The activity log, newest first, read only when the user opens it. */
 let journal = null
 const readJournal = async () => { journal = (await api("GET", "/api/journal").catch(() => [])).slice(-60).reverse(); render() }
@@ -566,7 +645,7 @@ const settings = (who, works, now) => {
     el("hr"),
     live && way === "chatgpt" ? null : el("label", { className: "row" }, el("span", { textContent: "Voice" }), voice),
     el("label", { className: "row" }, el("span", { textContent: "Speed" }), speed, shown),
-    ...(works ? [fold("T3 Code", levels[state.t3.access], ...access(), link("Disconnect T3 Code", () => confirm("Disconnect T3 Code? Your bots keep their threads but can only talk.") && attempt(() => api("DELETE", "/api/t3")))), mornings()] : []),
+    ...(works ? [fold("T3 Code", levels[state.t3.access], ...access(), link("Disconnect T3 Code", () => confirm("Disconnect T3 Code? Your bots keep their threads but can only talk.") && attempt(() => api("DELETE", "/api/t3")))), integrations(), mornings()] : []),
     looks(),
     activity(),
     el("div", { className: "row ends" },
@@ -608,6 +687,7 @@ const refresh = async () => {
     }
     if (inT3) await findPill()
     render()
+    if (panel === "settings" && unfolded === "Integrations") readTools()
   } catch (error) {
     missed++
     // An update takes a few seconds, so one missed answer says nothing.
@@ -1032,11 +1112,12 @@ if (state && asked.has("call") && state.contacts.some((c) => c.id === asked.get(
 } else if (state && inT3 && localStorage.getItem("relay.pill")) popOut(undefined, false)
 if (state && asks) obey(asks)
 if (state?.goOn && !app && !inT3) {
-  const { to, access } = state.goOn
+  const { to, access, tools: forTools } = state.goOn
   await api("DELETE", "/api/go-on")
   if (to !== "t3" || state.t3.state === "ready") panel = "settings"
   if (to !== "t3") looking = to
-  if (to === "t3") await connect(access)
+  if (to === "t3" && forTools) { unfolded = "Integrations"; await readTools(); wish = { id: "screen" }; await allowTools() }
+  else if (to === "t3") await connect(access)
   else if (to === "chatgpt") await turnOn(to)
   else render()
 }

@@ -35,7 +35,7 @@ const fakeT3 = () => {
     return { sequence: 1 }
   })
   const service = T3.of({
-    access: Effect.succeed("auto"), allow: () => Effect.succeed(true), status: Effect.succeed({ state: "ready", text: "" }),
+    most: Effect.succeed("auto"), access: Effect.succeed("auto"), allow: () => Effect.succeed(true), status: Effect.succeed({ state: "ready", text: "" }),
     signIn: () => Effect.die("no"), signedIn: () => Effect.die("no"), signOut: Effect.void, code: () => Effect.succeed(undefined),
     tool: (name, args, schema) => Effect.flatMap(answer(name, args), (value) => Effect.orDie(Schema.decodeUnknownEffect(schema)(value)))
   })

@@ -143,6 +143,7 @@ While a bot talks, its words show under the widget, with the details below them.
 | Free, ChatGPT, API key | [How you talk](#three-ways-to-talk) |
 | Voice, Speed | For each bot |
 | T3 Code | [What your bots may do](#access), here and on each linked computer |
+| Integrations | [What your bots can use](#integrations): your screen, your Chrome, your apps, and every tool in T3 Code |
 | Morning brief | Off, or a time. Atlas then looks at your threads, and at your mail, chat and calendar when it can reach them. A card shows what matters, to read or to hear. It uses your Claude or ChatGPT plan once a day. |
 | Look and notices | The size, if replies show by themselves, and which notices you get |
 | Activity | What happened, how long it took and what failed |
@@ -182,21 +183,32 @@ access** too. The settings show each computer and what is missing.
 Full access means that a bot can write to and stop every thread and run any command without asking. Bots also read web
 pages, and a bad page can try to trick them. Choose it only if you accept that.
 
-## Your other apps
+## Integrations
 
-Your bots can also work in apps such as your calendar, mail and chat, through [Executor](https://executor.sh). It is free,
-runs on your computer, and your bots never see your passwords. Install it where T3 Code runs:
+<img src="docs/integrations.png" alt="Integrations: your screen, your Chrome, your apps, and tools from T3 Code" width="300">
 
-```sh
-curl -fsSL https://executor.sh/docs/install.sh | sh
-executor
-```
+Your bots work with your code through T3 Code. Under **Settings → Integrations** you decide what else they can use. Each one
+shows whether it is installed, and you can turn it on or off at any time. It counts only for your Relay bots, from their next
+task. Your other agents in T3 Code keep what they had. The first change asks you to give Relay full access in T3 Code. Your
+bots keep the [access](#access) you chose for them.
 
-Add the apps you want in the page that opens. Then add it in T3 Code under **Settings → Tools**: the command is `executor`,
-with the argument `mcp`. Now say "move my dentist to four". The bot asks before it changes something, when the app is set
-to ask. That it waits for your "yes" is a rule for the bot, not a lock.
+| | What bots can do | Comes from |
+|---|---|---|
+| Your screen | **Look only:** see a window when you ask, for example "what does this error mean?" **Look and use:** also click and type there | [agent-desktop](https://github.com/vercel-labs/agent-desktop) by Vercel Labs. Press **Install**. |
+| Your Chrome | Work on pages where you are signed in. Only bots that run on Claude. | Anthropic's [Claude extension](https://claude.ai/chrome) |
+| Your apps | Calendar, mail, chat and more | [Executor](https://executor.sh), which is free and runs on your computer |
+| From T3 Code | Whatever you added there under **Settings → Tools** | T3 Code |
 
-Bots that run on Claude can also use the accounts you connected in Claude itself.
+**Your screen.** What a bot sees goes to Claude or ChatGPT, whichever it runs on, so think before you turn it on for a computer
+with private or company data. On a Mac, turn on T3 Code under System Settings → Privacy & Security → **Accessibility** and
+**Screen Recording**. With "Look only", Relay itself refuses every click, whatever the bot asks for. Bots never get your
+clipboard this way.
+
+**Your apps.** Type `executor` in a terminal to add apps. Your bots never see your passwords. Now say "move my dentist to
+four". The bot asks before it changes something, when the app is set to ask. That it waits for your "yes" is a rule for the
+bot, not a lock.
+
+Bots that run on Claude can also use the accounts you connected in Claude itself. You change those at claude.ai.
 
 ## More places to use it
 
@@ -223,6 +235,7 @@ about. To keep the call inside T3 Code, use its desktop app and choose Settings 
 | `Relay.ts` | The core: bots and calls. It knows no vendor. |
 | `Team.ts`, `T3.ts` | T3 Code, with one lasting thread for each bot |
 | `Needs.ts` | The threads in T3 Code that wait for you |
+| `Integrations.ts`, `ScreenGate.ts` | What else the bots can use, and the filter in front of the screen |
 | `Mornings.ts` | The morning brief |
 | `Update.ts` | The look for a newer Relay, and the Update button |
 | `Journal.ts` | The activity log |
