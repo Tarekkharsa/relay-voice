@@ -34,6 +34,7 @@ jobs:
       matrix:
         browser: [webkit, chrome, panel]
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -46,8 +47,11 @@ jobs:
       - run: ./setup.sh
       - run: npm install --silent --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
       - if: matrix.browser != 'chrome' # GitHub's computers have Chrome
-        run: |
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser == 'panel' && 'chromium' || matrix.browser }}
+        run: | # These downloads sometimes hang for ever, so each try has a limit.
+          browser=${{ matrix.browser == 'panel' && 'chromium' || matrix.browser }}; playwright="$RUNNER_TEMP/pw/node_modules/.bin/playwright"
+          again() { for try in 1 2 3; do "$@" && return; echo "Try $try failed"; done; return 1; }
+          again sudo timeout -k 5 120 env "PATH=$PATH" "$playwright" install-deps "$browser"
+          again timeout -k 5 90 "$playwright" install "$browser"
       - run: PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" node test/start.mjs ${{ matrix.browser }}
       - if: matrix.browser != 'panel' # That one cannot be a small window with a microphone of its own
         run: PLAYWRIGHT="$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" node test/page.mjs ${{ matrix.browser }}
