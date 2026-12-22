@@ -13,7 +13,7 @@ import { Store, type StoreError } from "./Store.ts"
 import type { T3Error } from "./T3.ts"
 import { Team } from "./Team.ts"
 import { Voice } from "./Voice.ts"
-import { pickSpeed, pickVoice } from "./Voices.ts"
+import { paceOf, pickSpeed, pickVoice } from "./Voices.ts"
 
 export class RelayError extends Schema.TaggedError<RelayError>()("RelayError", { message: Schema.String }) {}
 
@@ -74,6 +74,7 @@ const needed: Record<Need["kind"], string> = { question: "asked you something", 
 interface Line {
   readonly who: Contact
   readonly say: Call["say"]
+  readonly note: Call["note"]
   /** The user typed something during the call. */
   readonly typed: (text: string) => Effect.Effect<void>
   readonly show: (answer: Reply.Answer) => Effect.Effect<void>
@@ -253,7 +254,7 @@ const make = Effect.gen(function*() {
         const over = yield* Deferred.make<string>()
         const talk = yield* Effect.scope
         let typed: Line["typed"] = () => Effect.void // until the call is ready for it
-        const mine: Line = { who, say: phone.say, over, typed: (text) => typed(text), show: (answer) => Effect.asVoid(Queue.offerAll(out, doings(answer))) }
+        const mine: Line = { who, say: phone.say, note: phone.note, over, typed: (text) => typed(text), show: (answer) => Effect.asVoid(Queue.offerAll(out, doings(answer))) }
         const before = yield* Ref.getAndSet(line, mine)
         if (before !== undefined) yield* Deferred.succeed(before.over, "The call moved to another bot or window.")
 
@@ -399,13 +400,20 @@ const make = Effect.gen(function*() {
       return { id, who }
     }),
     change: Effect.fn("Relay.change")(function*(id, wanted) {
-      const after = yield* store.modify<Contact | undefined>((saved) => {
+      const changed = yield* store.modify<{ before: Contact; after: Contact } | undefined>((saved) => {
         const before = saved.contacts.find((c) => c.id === id)
         if (before === undefined) return [undefined, saved]
         const after: Contact = { ...before, voice: pickVoice(wanted.voice ?? before.voice), speed: pickSpeed(wanted.speed ?? before.speed) }
-        return [after, { ...saved, contacts: saved.contacts.map((c) => c.id === id ? after : c) }]
+        return [{ before, after }, { ...saved, contacts: saved.contacts.map((c) => c.id === id ? after : c) }]
       })
-      return after ?? (yield* gone)
+      if (changed === undefined) return yield* gone
+      // A call that is going on follows at once, and the user hears the difference.
+      const now = yield* Ref.get(line), pace = paceOf(changed.after.speed)
+      if (now?.who.id === id && pace !== paceOf(changed.before.speed)) {
+        yield* now.note(`The user changed your pace. It replaces the one from before: ${pace.words}`)
+        yield* now.say("Ask the user in three or four words, at your new pace, if this is better.")
+      }
+      return changed.after
     }),
     remove: (id) =>
       store.modify<Contact | undefined>((saved) => {

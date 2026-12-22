@@ -6,7 +6,7 @@ set -eu
 
 main() {
   home="$HOME/.relay"
-  release=v0.7.1
+  release=v0.7.2
   source=${RELAY_SOURCE:-https://codeload.github.com/Tarekkharsa/relay-voice/tar.gz/refs/tags/$release}
   node=v24.24.0
   case "$(uname -s)-$(uname -m)" in

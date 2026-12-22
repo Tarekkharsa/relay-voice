@@ -9,10 +9,10 @@ const web = join(import.meta.dirname, "..", "web"), name = process.argv[2] ?? "w
 const bot = (id, name, role) => ({ id, name, role, instructions: "", voice: "v", speed: 1.1, brain: "claude" })
 const state = {
   version: "1.0.0", contacts: [bot("atlas", "Atlas", "Chief of staff"), bot("kit", "Kit", "Creates your bots")], talk: {}, needs: [], computers: [], busy: {},
-  morning: { on: false, at: "09:00", weekends: false }, voices: [{ id: "v", label: "Heart" }], calls: { state: "off", text: "" },
+  morning: { on: false, at: "09:00", weekends: false }, paces: [{ upTo: 1.25, label: "Brisk" }, { upTo: 2, label: "Fast" }], voices: [{ id: "v", label: "Heart" }], calls: { state: "off", text: "" },
   ears: { state: "ready", text: "" }, voice: { state: "ready", text: "" }, t3: { state: "ready", text: "", access: "auto" }
 }
-const tools = [{ id: "screen", state: "missing", reach: "off" }, { id: "chrome", state: "missing", reach: "on" }, { id: "apps", state: "ready", reach: "off" }, { id: "server:linear", state: "ready", reach: "on" }]
+const tools = [{ id: "screen", state: "missing", reach: "off" }, { id: "chrome", state: "missing", reach: "on" }, { id: "apps", state: "ready", reach: "off" }, { id: "server:linear", state: "ready", reach: "on" }, { id: "codex", state: "ready", reach: "on", app: "ChatGPT" }]
 let allowed = false
 const asked = [], details = "All good, see [Login fix](t3-thread://v2/env/a).\n\n- first\n- second\n\n<img src=x onerror=alert(1)>"
 let fails = false
@@ -173,7 +173,8 @@ try {
   // Integrations: what is there, getting what is missing, and the one step in T3 Code.
   await page.click("summary:has-text('Integrations')")
   const item = (name) => page.locator(`.item:has(b:text-is("${name}"))`)
-  await item("Your Chrome").getByText("Not installed").waitFor()
+  await item("Claude in Chrome").getByText("Needs Google Chrome and the Claude extension").waitFor()
+  await item("Codex computer use").getByText("it can click too").waitFor()
   await page.click("text=Get the extension")
   assert.deepEqual(await told("link"), ["https://claude.ai/chrome"])
   await item("Your screen").getByText("Install", { exact: true }).click()
@@ -188,8 +189,10 @@ try {
   await item("Your screen").getByText("turn on T3 Code under Screen Recording").waitFor()
   await item("Your apps").locator("input").check()
   await page.click("label:has-text('linear') input")
+  await page.waitForSelector("summary:has-text('Integrations') >> text=3 on")
+  assert.deepEqual(tools.map(({ reach }) => reach), ["look", "on", "on", "off", "on"])
+  await item("Codex computer use").locator("input").uncheck()
   await page.waitForSelector("summary:has-text('Integrations') >> text=2 on")
-  assert.deepEqual(tools.map(({ reach }) => reach), ["look", "on", "on", "off"])
   await item("Your screen").getByText("Try it", { exact: true }).click()
   assert.ok(asked.some((line) => /turn Take a screenshot/.test(line)))
   await page.click("#gear")
@@ -203,6 +206,13 @@ try {
   const report = (await told("copy")).at(-1)
   assert.match(report, /Atlas worked · 12 s/)
   assert.doesNotMatch(report, /Secret plan/)
+  // A live voice follows words, so the speed is one too.
+  assert.ok(await page.isVisible("text=1.10×"))
+  state.calls = { state: "ready", way: "openai", text: "your key" }
+  await next()
+  await page.waitForSelector("output:text-is('Brisk')")
+  await page.locator("input[type=range]").fill("1.5")
+  await page.waitForSelector("output:text-is('Fast')")
   if (broken) throw broken
   console.log(`${name}: the page works`)
 } finally {

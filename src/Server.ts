@@ -24,7 +24,7 @@ import { Relay, type Said } from "./Relay.ts"
 import { T3 } from "./T3.ts"
 import { Update } from "./Update.ts"
 import { Voice } from "./Voice.ts"
-import { pickSpeed, pickVoice, voices } from "./Voices.ts"
+import { paces, pickSpeed, pickVoice, voices } from "./Voices.ts"
 
 const refuse = (error: { readonly message: string }) => new Refused({ message: error.message })
 
@@ -54,6 +54,7 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
           contacts,
           talk: Object.fromEntries(contacts.map(({ id }) => [id, messages.filter((m) => m.contactId === id).slice(-16)])),
           voices: voices.map((v) => ({ ...v })),
+          paces: paces.map(({ label, upTo }) => ({ label, upTo })),
           ears: yield* ears.status,
           voice: yield* voice.status,
           calls: yield* calls.status,

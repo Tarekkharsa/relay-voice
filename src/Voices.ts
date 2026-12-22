@@ -18,4 +18,17 @@ const alike: Record<string, string> = {
 export const liveVoice = (id: string): string => alike[id] ?? "marin"
 
 export const pickVoice = (id: string | undefined): string => voices.some((v) => v.id === id) ? id! : "af_heart"
+/**
+ * Live voices have no setting for speed. They follow words, and OpenAI's guide for them says which ones help. So the
+ * user's number becomes the nearest of these.
+ */
+export const paces = [
+  { upTo: 0.85, label: "Slow", words: "Speak slowly and deliberately, clearly slower than in a normal conversation, with short pauses." },
+  { upTo: 1.05, label: "Normal", words: "Speak at a calm, natural pace." },
+  { upTo: 1.25, label: "Brisk", words: "Speak a little faster than in a normal conversation, efficiently and without long pauses." },
+  { upTo: 1.45, label: "Fast", words: "Speak fast: clearly faster than in a normal conversation, with almost no pauses." },
+  { upTo: 2, label: "Very fast", words: "Speak at your fastest clear, fluent pace, with no pauses, like somebody who has only a minute." }
+] as const
+export const paceOf = (speed: number) => paces.find(({ upTo }) => speed <= upTo) ?? paces[4]
+
 export const pickSpeed = (speed: number | undefined): number => Math.min(1.6, Math.max(0.7, speed ?? 1.1))

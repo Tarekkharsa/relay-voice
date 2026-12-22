@@ -46,7 +46,12 @@ export const config = {
       sum: screenFile[1]
     }
   },
-  codex: { command: env.RELAY_CODEX ?? "codex", model: env.RELAY_CODEX_MODEL ?? "gpt-6-luna" },
+  codex: {
+    command: env.RELAY_CODEX ?? "codex",
+    model: env.RELAY_CODEX_MODEL ?? "gpt-6-luna",
+    /** Its own app for using the apps on a Mac. The ChatGPT app puts it here. */
+    screen: join(env.CODEX_HOME ?? join(homedir(), ".codex"), "computer-use", "Codex Computer Use.app")
+  },
   t3: env.RELAY_T3 ?? (!t3InPath && existsSync(t3App) ? t3App : "t3"),
   /** Where T3 Code listens on this computer. */
   t3Url: env.RELAY_T3_URL ?? "http://127.0.0.1:3773",

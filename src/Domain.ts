@@ -112,10 +112,12 @@ export type Reach = typeof Reach.Type
 
 /** Something the bots can use besides T3 Code. */
 export const Integration = Schema.Struct({
-  /** "screen", "chrome", "apps", or "server:" and the name of a tool server in T3 Code. */
+  /** "screen", "codex", "chrome", "apps", or "server:" and the name of a tool server in T3 Code. */
   id: Schema.String,
-  /** `impossible` means that it does not exist for this kind of computer. */
-  state: Schema.Literals(["missing", "installing", "failed", "ready", "impossible"]),
+  /** `impossible` means that it does not exist for this kind of computer, and `unknown` that macOS lets nobody look. */
+  state: Schema.Literals(["missing", "installing", "failed", "ready", "impossible", "unknown"]),
+  /** The app it belongs to, when that is on this computer. */
+  app: Schema.optionalKey(Schema.String),
   reach: Reach,
   version: Schema.optionalKey(Schema.String),
   /** Only on a Mac: whether macOS lets T3 Code see the screen and use the apps on it. Empty until a bot has started. */

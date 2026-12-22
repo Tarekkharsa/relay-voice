@@ -141,9 +141,9 @@ While a bot talks, its words show under the widget, with the details below them.
 | In the settings | What you choose |
 |---|---|
 | Free, ChatGPT, API key | [How you talk](#three-ways-to-talk) |
-| Voice, Speed | For each bot |
+| Voice, Speed | For each bot. A live voice has no exact speed, so there you choose from Slow to Very fast. It counts at once, also during a call. |
 | T3 Code | [What your bots may do](#access), here and on each linked computer |
-| Integrations | [What your bots can use](#integrations): your screen, your Chrome, your apps, and every tool in T3 Code |
+| Integrations | [What your bots can use](#integrations): your screen, your browser, your apps, and every tool in T3 Code |
 | Morning brief | Off, or a time. Atlas then looks at your threads, and at your mail, chat and calendar when it can reach them. A card shows what matters, to read or to hear. It uses your Claude or ChatGPT plan once a day. |
 | Look and notices | The size, if replies show by themselves, and which notices you get |
 | Activity | What happened, how long it took and what failed |
@@ -185,7 +185,7 @@ pages, and a bad page can try to trick them. Choose it only if you accept that.
 
 ## Integrations
 
-<img src="docs/integrations.png" alt="Integrations: your screen, your Chrome, your apps, and tools from T3 Code" width="300">
+<img src="docs/integrations.png" alt="Integrations: your screen, Codex computer use, Claude in Chrome, your apps, and tools from T3 Code" width="300">
 
 Your bots work with your code through T3 Code. Under **Settings → Integrations** you decide what else they can use. Each one
 shows whether it is installed, and you can turn it on or off at any time. It counts only for your Relay bots, from their next
@@ -195,7 +195,8 @@ bots keep the [access](#access) you chose for them.
 | | What bots can do | Comes from |
 |---|---|---|
 | Your screen | **Look only:** see a window when you ask, for example "what does this error mean?" **Look and use:** also click and type there | [agent-desktop](https://github.com/vercel-labs/agent-desktop) by Vercel Labs. Press **Install**. |
-| Your Chrome | Work on pages where you are signed in. Only bots that run on Claude. | Anthropic's [Claude extension](https://claude.ai/chrome) |
+| Codex computer use | Also click and type in Mac apps, in the background. Only bots that run on ChatGPT. | [OpenAI](https://learn.chatgpt.com/docs/computer-use). The ChatGPT app installs it. |
+| Claude in Chrome | Work on pages where you are signed in. Only bots that run on Claude. | Anthropic's [Claude extension](https://claude.ai/chrome), which is not the Claude app |
 | Your apps | Calendar, mail, chat and more | [Executor](https://executor.sh), which is free and runs on your computer |
 | From T3 Code | Whatever you added there under **Settings → Tools** | T3 Code |
 
@@ -203,6 +204,16 @@ bots keep the [access](#access) you chose for them.
 with private or company data. On a Mac, turn on T3 Code under System Settings → Privacy & Security → **Accessibility** and
 **Screen Recording**. With "Look only", Relay itself refuses every click, whatever the bot asks for. Bots never get your
 clipboard this way.
+
+**Codex computer use** is a second way to use Mac apps. Codex gives it to every bot on ChatGPT as soon as the ChatGPT app has
+it, so here you can turn it off for your Relay bots. "Look only" does not count for it. Your screen is the better first choice:
+it works for bots on Claude too, and also on Linux. In [T3 Code's own test](https://github.com/pingdotgg/t3code/pull/51076) Codex
+computer use did four of six tasks every time, and failed when it had to click many times in a row. macOS asks for its
+permissions separately, for "Codex Computer Use". The switch is a small file in your bots' folder, and Codex has to trust that
+folder to read it, so Relay tells it to.
+
+**Claude in Chrome.** macOS can keep Chrome's folder closed for Relay. Then Relay says "Not sure" instead of guessing, and **Try
+it** asks a bot.
 
 **Your apps.** Type `executor` in a terminal to add apps. Your bots never see your passwords. Now say "move my dentist to
 four". The bot asks before it changes something, when the app is set to ask. That it waits for your "yes" is a rule for the
@@ -236,6 +247,7 @@ about. To keep the call inside T3 Code, use its desktop app and choose Settings 
 | `Team.ts`, `T3.ts` | T3 Code, with one lasting thread for each bot |
 | `Needs.ts` | The threads in T3 Code that wait for you |
 | `Integrations.ts`, `ScreenGate.ts` | What else the bots can use, and the filter in front of the screen |
+| `Apps.ts`, `CodexScreen.ts` | Which apps are on this computer, and the switch for Codex computer use |
 | `Mornings.ts` | The morning brief |
 | `Update.ts` | The look for a newer Relay, and the Update button |
 | `Journal.ts` | The activity log |

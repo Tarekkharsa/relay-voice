@@ -1,11 +1,19 @@
 #!/usr/bin/env node
 // Speaks just enough of the Codex app-server protocol to misbehave on request.
+import { existsSync, readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
+let trusted = ""
 let account = process.env.FAKE_ACCOUNT ? { type: process.env.FAKE_ACCOUNT, email: "me@example.com", planType: "plus" } : null
 const send = (value) => console.log(JSON.stringify(value))
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line)
   if (method === "initialize") send({ id, result: {} })
+  // As the real one: the user turned it on for everybody, and a folder's own file counts only once the folder is trusted.
+  if (method === "config/read") {
+    const file = `${params.cwd}/.codex/config.toml`, off = trusted === params.cwd && existsSync(file) && readFileSync(file, "utf8").includes("enabled = false")
+    send({ id, result: { config: { plugins: { "unified-computer-use@openai-bundled": { enabled: !off } } } } })
+  }
+  if (method === "config/value/write") { trusted = JSON.parse(/^projects\.(".*")\.trust_level$/.exec(params.keyPath)[1]); send({ id, result: {} }) }
   if (method === "account/read") send({ id, result: { account } })
   if (method === "account/login/start") {
     send({ id, result: { type: params.type, loginId: "1", verificationUrl: "https://auth.test", userCode: "AB-12" } })

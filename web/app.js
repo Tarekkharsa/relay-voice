@@ -572,7 +572,7 @@ const tool = (name, { id, reach, state: is }, choices, ...inside) => {
     if (control.tagName === "SELECT") control.value = reach
     control.setAttribute("aria-label", name)
   }
-  return el("div", { className: "item" }, el("div", { className: "row" }, el("b", { textContent: name }), control ?? el("small", { textContent: { missing: "Not installed", installing: "Installing…", failed: "Not installed", impossible: "Not for this computer" }[is] ?? "On" })),
+  return el("div", { className: "item" }, el("div", { className: "row" }, el("b", { textContent: name }), control ?? el("small", { textContent: { missing: "Not installed", installing: "Installing…", failed: "Not installed", impossible: "Not for this computer", unknown: "Not sure" }[is] ?? "On" })),
     ...inside.filter(Boolean))
 }
 /** T3 Code changes tools only for a sign-in with full access, so the user allows that once. */
@@ -582,6 +582,7 @@ const permit = () => !wish ? [] : [el("div", { className: "item ask" },
   pass ? openT3(pass) : el("button", { type: "button", className: "main", textContent: "Allow it", onclick: allowTools }))]
 const site = (textContent, href) => el("a", { className: "quiet", href, target: "_blank", rel: "noreferrer", textContent, ...(app ? { onclick: (event) => { event.preventDefault(); app.postMessage({ link: href }) } } : {}) })
 const tryScreen = () => { show("said"); exchange("Take a screenshot of the window in front, and tell me in one sentence what you see. If something is not allowed, tell me exactly what to turn on.") }
+const tryChrome = () => { show("said"); exchange("Do you have the Claude in Chrome tools? If yes, open an empty tab with them, close it again, and tell me in one sentence whether it worked. If not, say what is missing.") }
 const macSays = ({ see, use }) => {
   if (see && use) return null
   const both = [use ? "" : "Accessibility", see ? "" : "Screen Recording"].filter(Boolean).join(" and ")
@@ -594,11 +595,19 @@ const known = {
     it.state === "missing" || it.state === "failed" ? el("div", { className: "options" }, el("button", { type: "button", className: "main", textContent: it.state === "failed" ? "Try again" : "Install", onclick: getScreen }), site("What is it? 5 MB", "https://github.com/vercel-labs/agent-desktop")) : null,
     it.state !== "ready" ? null : note(`Installed: agent-desktop ${it.version ?? ""} · `, link("Remove", () => confirm("Remove agent-desktop from this computer?") && attempt(async () => { await api("DELETE", "/api/screen"); await readTools() }))),
     it.state !== "ready" || it.reach === "off" ? null : el("button", { type: "button", className: "quiet", textContent: "Try it", disabled: live !== null || phone !== null, onclick: tryScreen })),
-  chrome: (it) => tool("Your Chrome", it, null,
+  codex: (it) => tool("Codex computer use", it, { off: "Off", on: "On" },
+    note("OpenAI's own way to click and type in Mac apps. Only for bots on ChatGPT."),
+    it.state === "ready" ? (it.reach === "off" ? note("Installed.") : note("Installed. “Look only” does not count for this one: it can click too."))
+      : note(it.app ? `${it.app} is installed, but not this part of it. Get it there: Settings → Computer use.` : "It comes with the ChatGPT app: Settings → Computer use."),
+    it.state === "ready" ? null : site("What is it?", "https://learn.chatgpt.com/docs/computer-use")),
+  chrome: (it) => tool("Claude in Chrome", it, null,
     note("Pages where you are signed in, in your own browser. Only for bots on Claude."),
-    it.state === "ready" ? note("Installed. To turn it off, switch off the Claude extension in Chrome.")
-      : note("Needs the Claude extension. Bots have T3 Code's own browser too."),
-    it.state === "ready" ? null : site("Get the extension", "https://claude.ai/chrome")),
+    it.state === "ready" ? note("Installed. To turn it off, switch off the Claude extension in your browser.")
+      : it.state === "unknown" ? note(`${it.app} is installed. macOS does not let Relay look inside it, so Relay cannot see whether the Claude extension is there.`)
+      : note(it.app ? `${it.app} is installed. The Claude extension is still missing. It is not the same as the Claude app.` : "Needs Google Chrome and the Claude extension."),
+    it.state === "ready" ? null : el("div", { className: "options" },
+      ...(it.state === "unknown" ? [el("button", { type: "button", className: "quiet", textContent: "Try it", disabled: live !== null || phone !== null, onclick: tryChrome })] : []),
+      site("Get the extension", "https://claude.ai/chrome"))),
   apps: (it) => tool("Your apps", it, { off: "Off", on: "On" },
     note("Mail, calendar, chat and more, through Executor."),
     it.state === "ready" ? note("Installed. Type “executor” in a terminal to choose the apps and what needs your OK.") : note("To install it, paste this in a terminal:"),
@@ -627,7 +636,8 @@ const activity = () => fold("Activity", "",
 const settings = (who, works, now) => {
   const { way = "local", state: ready } = state.calls, on = now === way && (way === "local" || ready === "ready"), live = way !== "local" && ready === "ready"
   const change = (value) => attempt(() => api("PATCH", `/api/contacts/${who.id}`, value))
-  const times = (speed) => `${Number(speed).toFixed(2)}×`
+  // A live voice follows words, not a number.
+  const times = (speed) => live ? (state.paces.find(({ upTo }) => speed <= upTo) ?? state.paces.at(-1)).label : `${Number(speed).toFixed(2)}×`
   const shown = el("output", { textContent: times(who.speed) })
   const speed = el("input", {
     type: "range", min: 0.7, max: 1.6, step: 0.05, value: who.speed,

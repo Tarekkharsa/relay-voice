@@ -24,6 +24,8 @@ export const Snapshot = Schema.Struct({
   /** A newer Relay, or how its installation goes. */
   update: Schema.optionalKey(Newer),
   voices: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+  /** What the speed means on a live call: the first one that is not slower. */
+  paces: Schema.Array(Schema.Struct({ upTo: Schema.Number, label: Schema.String })),
   /** Live calls, hold to talk (ears and voice), and the place where the bots work. */
   calls: Schema.Struct({ ...Status.fields, way: Schema.optionalKey(LiveWay) }),
   /** The end of the saved OpenAI key. The key itself never leaves Relay. */

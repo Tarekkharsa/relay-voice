@@ -308,3 +308,20 @@ test("a morning brief is kept as one, and changes nothing else", () => {
       assert.equal((yield* relay.saved).messages.at(-1)!.kind, "brief")
     }), noCalls, desks((_, text) => { asked.push(text); return "One thread waits.\n\n- Login fix" }))
 })
+
+test("the speed the user chose reaches a live voice, in a new call and in one that goes on", () =>
+  Effect.runPromise(Effect.flatMap(phone, (line) => Effect.promise(() =>
+    run((relay) =>
+      Effect.gen(function*() {
+        yield* relay.change("atlas", { speed: 1.35 })
+        const { fiber } = yield* callUntilEnd(relay, "atlas")
+        assert.match(line.calls[0]!.prompt, /Your pace, which the user chose: Speak fast/)
+        yield* relay.change("atlas", { speed: 1.4 }) // still fast, so nothing to say
+        yield* relay.change("kit", { speed: 1.6 }) // not on the line
+        yield* relay.change("atlas", { speed: 1.6 })
+        assert.match(yield* Queue.take(line.told), /changed your pace.*fastest clear, fluent pace/)
+        assert.match(yield* Queue.take(line.told), /at your new pace/)
+        yield* Fiber.interrupt(fiber)
+        yield* callUntilEnd(relay, "atlas")
+        assert.match(line.calls[1]!.prompt, /Your pace, which the user chose: Speak at your fastest/)
+      }), line.open)))))

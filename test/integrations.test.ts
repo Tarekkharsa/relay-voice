@@ -1,7 +1,7 @@
 import { NodeHttpClient, NodeServices } from "@effect/platform-node"
 import { Effect, Layer, Schema } from "effect"
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -18,6 +18,9 @@ after(() => site.close())
 process.env.RELAY_FILE = join(dir, "relay.json")
 process.env.RELAY_SCREEN_KIT = `http://127.0.0.1:${(site.address() as AddressInfo).port}`
 process.env.XDG_CONFIG_HOME = join(dir, "config")
+process.env.CODEX_HOME = join(dir, "codex")
+process.env.RELAY_CODEX = join(import.meta.dirname, "fake-codex.mjs")
+process.env.RELAY_HOME = join(dir, "home")
 process.env.PATH = `${join(dir, "bin")}${delimiter}${process.env.PATH}`
 mkdirSync(join(dir, "bin"))
 writeFileSync(join(dir, "bin", "executor"), "")
@@ -27,6 +30,9 @@ const Store = await import("../src/Store.ts")
 const { T3 } = await import("../src/T3.ts")
 const { Team } = await import("../src/Team.ts")
 const { Integrations, layer } = await import("../src/Integrations.ts")
+const { isApp, isHere } = await import("../src/Apps.ts")
+const { withSwitch } = await import("../src/CodexScreen.ts")
+mkdirSync(config.emptyDir, { recursive: true })
 
 /** T3 Code's tool servers: for everybody, and for Relay's own project. */
 const fake = (everywhere: Record<string, any> = {}) => {
@@ -58,7 +64,9 @@ test("tools go on and off for Relay's bots only, and the bots then get a new thr
   const t3 = fake({ linear: secret, relay: { url: "http://localhost:4820/mcp" } })
   t3.ours.notes = secret
   await run(t3, (it, store) => Effect.gen(function*() {
-    assert.deepEqual(yield* reaches(it), { screen: "missing off", chrome: "missing on", apps: "ready off", "server:linear": "ready on", "server:notes": "ready on" })
+    const { codex, ...others } = yield* reaches(it)
+    assert.equal(codex, process.platform === "darwin" ? "missing off" : undefined, "only a Mac can have it")
+    assert.deepEqual(others, { screen: "missing off", chrome: "missing on", apps: "ready off", "server:linear": "ready on", "server:notes": "ready on" })
     const before = (yield* store.get).tools ?? 0
     assert.equal(yield* it.change("server:linear", "off"), true)
     assert.deepEqual(t3.ours.linear, { enabled: false })
@@ -119,4 +127,53 @@ test("a bot that may only look cannot click, whatever it sends", () => {
   assert.equal(passed("look", twice), undefined, "agent-desktop reads the same words as Relay")
   const list = toBot("look", JSON.stringify({ id: 2, result: { tools: [{ name: "desktop_click" }, { name: "desktop_screenshot", inputSchema: { type: "object", properties: { app: {}, output_path: {} } } }] } }))
   assert.deepEqual(JSON.parse(list!).result.tools, [{ name: "desktop_screenshot", inputSchema: { type: "object", properties: { app: {} } } }])
+})
+
+test("Codex computer use goes on and off for Relay's bots only, in their own folder", async () => {
+  const t3 = fake(), file = join(config.home, ".codex", "config.toml")
+  t3.allow("auto") // It asks nothing from T3 Code.
+  mkdirSync(config.codex.screen, { recursive: true })
+  await run(t3, (it, store) => Effect.gen(function*() {
+    assert.equal((yield* reaches(it)).codex, "ready on", "Codex gives it to every bot on ChatGPT until the user says no")
+    const before = (yield* store.get).tools ?? 0
+    assert.equal(yield* it.change("codex", "off"), true)
+    assert.match(readFileSync(file, "utf8"), /"unified-computer-use@openai-bundled"\]\nenabled = false/)
+    assert.equal((yield* store.get).tools, before + 1, "the bots get a new thread")
+    assert.deepEqual(t3.ours, {})
+    yield* it.change("codex", "on")
+    assert.equal((yield* reaches(it)).codex, "ready on")
+    writeFileSync(file, `[plugins."computer-use@openai-bundled"]\nenabled = true\n`)
+    assert.match((yield* Effect.flip(it.change("codex", "off"))).message, /You set Codex computer use yourself/)
+  }))
+})
+
+test("Relay's lines in the file for Codex never touch what the user wrote there", () => {
+  const mine = 'model = "x"\n\n[features]\ngoals = true', once = withSwitch(mine, false)!
+  assert.ok(once.startsWith(`${mine}\n\n# Relay: `))
+  assert.equal(withSwitch(once, false), once)
+  assert.equal(withSwitch(withSwitch(once, true)!, false), once)
+})
+
+test("an app counts by its id, wherever it is", async () => {
+  const chrome = { name: "Google Chrome", id: "com.google.Chrome", files: ["Google Chrome.app"], commands: [] }
+  const plist = (id: string) => Buffer.from(`<key>CFBundleIdentifier</key><string>${id}</string>`)
+  assert.ok(isApp(plist("com.google.Chrome"), chrome.id))
+  assert.ok(isApp(Buffer.from("bplist00\x5f\x10\x11com.google.Chrome\x08", "latin1"), chrome.id))
+  assert.equal(isApp(plist("com.google.Chrome.beta"), chrome.id), false)
+  const all = join(dir, "Applications"), mine = join(dir, "me", "Applications"), about = join(mine, "Google Chrome.app", "Contents")
+  const found = () => Effect.runPromise(isHere(chrome, [all, mine]).pipe(Effect.provide(NodeServices.layer)))
+  mkdirSync(about, { recursive: true })
+  writeFileSync(join(about, "Info.plist"), plist("org.somebody.else"))
+  assert.equal(await found(), false)
+  writeFileSync(join(about, "Info.plist"), plist(chrome.id))
+  assert.equal(await found(), true)
+})
+
+test("a browser that nobody may look into is not called missing", { skip: process.platform === "darwin" || process.getuid?.() === 0 }, async () => {
+  const browser = join(dir, "config", "google-chrome")
+  mkdirSync(join(browser, "Default", "Extensions", "fcoeoabgfenejglbffodgkkbkcdhcgfn"), { recursive: true })
+  const chrome = () => run(fake(), (it) => Effect.map(it.all, (all) => all.find(({ id }) => id === "chrome")))
+  assert.deepEqual(await chrome(), { id: "chrome", state: "ready", app: "Google Chrome", reach: "on" })
+  chmodSync(browser, 0)
+  try { assert.deepEqual(await chrome(), { id: "chrome", state: "unknown", app: "Google Chrome", reach: "on" }) } finally { chmodSync(browser, 0o755) }
 })

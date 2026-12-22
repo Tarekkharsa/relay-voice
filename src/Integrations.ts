@@ -8,6 +8,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createHash } from "node:crypto"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { type App, isHere } from "./Apps.ts"
+import * as CodexScreen from "./CodexScreen.ts"
 import { config, inPath } from "./Config.ts"
 import type { Integration, Reach } from "./Domain.ts"
 import { Store, type StoreError } from "./Store.ts"
@@ -39,10 +41,19 @@ const Allowed = Schema.fromJsonString(Schema.Struct({ see: Schema.optional(Schem
 
 const screen = "relay-screen", executor = "executor"
 const chrome = "fcoeoabgfenejglbffodgkkbkcdhcgfn"
-/** Where the browsers that Claude in Chrome supports keep their profiles. */
-const browsers = process.platform === "darwin"
-  ? ["Google/Chrome", "Google/Chrome Beta", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser", "Arc/User Data", "Vivaldi"].map((name) => join(homedir(), "Library", "Application Support", name))
-  : ["google-chrome", "google-chrome-beta", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser", "vivaldi"].map((name) => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), name))
+const mac = process.platform === "darwin"
+const profiles = mac ? join(homedir(), "Library", "Application Support") : process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config")
+/** The browsers that Claude in Chrome supports, and where they keep their profiles on a Mac and on Linux. */
+const browsers: ReadonlyArray<App & { readonly profiles: string }> = ([
+  ["Google Chrome", "com.google.Chrome", "Google/Chrome", "google-chrome", "google-chrome-stable"],
+  ["Google Chrome Beta", "com.google.Chrome.beta", "Google/Chrome Beta", "google-chrome-beta"],
+  ["Chromium", "org.chromium.Chromium", "Chromium", "chromium", "chromium-browser"],
+  ["Microsoft Edge", "com.microsoft.edgemac", "Microsoft Edge", "microsoft-edge"],
+  ["Brave Browser", "com.brave.Browser", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser", "brave-browser"],
+  ["Arc", "company.thebrowser.Browser", "Arc/User Data", "arc"],
+  ["Vivaldi", "com.vivaldi.Vivaldi", "Vivaldi", "vivaldi"]
+] as const).map(([name, id, onMac, onLinux, ...commands]) => ({ name, id, files: [`${name}.app`], commands: [onLinux, ...commands], profiles: join(profiles, mac ? onMac : onLinux) }))
+const chatgpt: App = { name: "ChatGPT", id: "com.openai.codex", files: ["ChatGPT.app", "Codex.app"], commands: [] }
 
 const make = Effect.gen(function*() {
   const t3 = yield* T3
@@ -52,6 +63,7 @@ const make = Effect.gen(function*() {
   const files = yield* FileSystem.FileSystem
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const kit = config.screen, folder = kit.folder
+  const codexScreen = yield* CodexScreen.make
   const one = yield* Semaphore.make(1)
   const getting = yield* Ref.make<"no" | "installing" | "failed">("no")
   /** What waits for the user's OK in T3 Code. */
@@ -59,14 +71,33 @@ const make = Effect.gen(function*() {
 
   const there = (path: string) => files.exists(path).pipe(Effect.orElseSucceed(() => false))
   const installed = there(join(folder, "agent-desktop"))
+  const onThisComputer = (app: App) => isHere(app).pipe(Effect.provideService(FileSystem.FileSystem, files), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
+  /** macOS can keep a browser's folder closed for Relay. That says nothing about the extension, so it is not "missing". */
   const inChrome = Effect.gen(function*() {
+    let closed: string | undefined
     for (const browser of browsers) {
-      const profiles = yield* files.readDirectory(browser).pipe(Effect.orElseSucceed(() => []))
-      for (const profile of profiles) {
-        if ((profile === "Default" || profile.startsWith("Profile ")) && (yield* there(join(browser, profile, "Extensions", chrome)))) return true
+      const names = yield* files.readDirectory(browser.profiles).pipe(Effect.catch((error) => {
+        if (error.reason._tag !== "NotFound") closed ??= browser.name
+        return Effect.succeed([])
+      }))
+      for (const name of names) {
+        if ((name === "Default" || name.startsWith("Profile ")) && (yield* there(join(browser.profiles, name, "Extensions", chrome)))) return { state: "ready" as const, app: browser.name }
       }
     }
-    return false
+    if (closed !== undefined) return { state: "unknown" as const, app: closed }
+    for (const browser of browsers) if (yield* onThisComputer(browser)) return { state: "missing" as const, app: browser.name }
+    return { state: "missing" as const }
+  })
+  const codex = Effect.gen(function*() {
+    const ready = yield* codexScreen.installed
+    // It exists only for a Mac, and for Windows, where Relay does not run.
+    if (!ready && !mac) return []
+    return [{
+      id: "codex",
+      state: ready ? "ready" as const : "missing" as const,
+      reach: ready && (yield* codexScreen.isOn) ? "on" as const : "off" as const,
+      ...(yield* onThisComputer(chatgpt)) ? { app: chatgpt.name } : {}
+    }]
   })
 
   const serversOf = (args: { readonly projectId?: string }) => Effect.map(t3.tool("t3_mcp_servers_read", args, Servers), ({ servers }) => servers)
@@ -78,7 +109,7 @@ const make = Effect.gen(function*() {
   })
 
   const all: Integrations["Service"]["all"] = Effect.gen(function*() {
-    const { everywhere, ours } = yield* servers
+    const [{ everywhere, ours }, inBrowser, inCodex] = yield* Effect.all([servers, inChrome, codex], { concurrency: 3 })
     const on = (name: string) => isOn(ours[name] ?? everywhere[name])
     const state = yield* Ref.get(getting), ready = yield* installed
     const allowed = yield* files.readFileString(join(folder, "allowed.json")).pipe(Effect.flatMap(Schema.decodeEffect(Allowed)), Effect.orElseSucceed(() => undefined))
@@ -91,7 +122,8 @@ const make = Effect.gen(function*() {
         ...(ready ? { version } : {}),
         ...(process.platform !== "darwin" ? {} : { allowed: allowed === undefined ? {} : { see: allowed.see === "granted", use: allowed.use === "granted" } })
       },
-      { id: "chrome", state: (yield* inChrome) ? "ready" : "missing", reach: "on" },
+      ...inCodex,
+      { id: "chrome", ...inBrowser, reach: "on" },
       { id: "apps", state: everywhere[executor] !== undefined || inPath(executor) !== undefined ? "ready" : "missing", reach: on(executor) ? "on" : "off" },
       ...[...new Set([...Object.keys(everywhere), ...Object.keys(ours)])]
         // Relay's own Call button for the agents is no tool for a bot.
@@ -101,6 +133,8 @@ const make = Effect.gen(function*() {
   })
 
   const node = join(config.root, "..", "tools", "node")
+  /** A thread keeps the tools it started with, so each bot moves to a new one with its next task. */
+  const moveOn = store.modify((saved) => [undefined, { ...saved, tools: (saved.tools ?? 0) + 1 }])
   const set = Effect.fnUntraced(function*(id: string, reach: Reach) {
     const { everywhere, ours } = yield* servers
     const name = id === "screen" ? screen : id === "apps" ? executor : id.replace(/^server:/, "")
@@ -124,11 +158,16 @@ const make = Effect.gen(function*() {
     // Taking away what is not there is done already.
     if (server === null && ours[name] === undefined) return
     yield* t3.tool("t3_mcp_server_update", { projectId: yield* team.office, name, server }, Schema.Unknown)
-    // A thread keeps the tools it started with, so each bot moves to a new one with its next task.
-    yield* store.modify((saved) => [undefined, { ...saved, tools: (saved.tools ?? 0) + 1 }])
+    yield* moveOn
   })
 
   const change = Effect.fn("Integrations.change")(function*(id: string, reach: Reach) {
+    // This one belongs to Codex, not to T3 Code, so it needs nothing from there.
+    if (id === "codex") {
+      yield* codexScreen.turn(reach !== "off").pipe(Effect.mapError(({ message }) => new IntegrationError({ message })))
+      yield* moveOn
+      return true
+    }
     if ((yield* t3.most) !== "full-access") {
       yield* Ref.set(pending, { id, reach, until: (yield* Clock.currentTimeMillis) + 10 * 60_000 })
       return false
