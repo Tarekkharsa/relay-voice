@@ -118,9 +118,10 @@ Stop Relay's access any time in the settings, or in T3 Code under Settings → S
 
 | Press | What happens |
 |---|---|
-| Face | Choose another bot |
-| Settings | The way to talk, voice, speed, [access](#access), and disconnect T3 Code |
-| Chat bubble | What was just said, and the last result with a **Copy** button |
+| Face or name | Opens the panel, and closes it again |
+| Bots, in the panel | Choose another bot |
+| Chat bubble, in the panel | What was just said, and the last result with a **Copy** button |
+| Settings, in the panel | The way to talk, voice, speed, [access](#access), and disconnect T3 Code |
 | Microphone | Hold it to talk. In a live call: mute. |
 | Green or red phone | Call or hang up, with ChatGPT or an API key |
 

@@ -19,7 +19,7 @@ final class Page: WKWebView {
 }
 
 final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
-  private let size = NSSize(width: 368, height: 62)
+  private let size = NSSize(width: 184, height: 44)
   private var pill: Pill!
   private var page: Page!
   private var icon: NSStatusItem!
@@ -90,9 +90,19 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     pill.orderFrontRegardless()
   }
 
-  /** The top left corner, because the pill grows downwards. */
+  @objc private func showOrHide() {
+    if pill.isVisible, !inCall { pill.orderOut(nil) } else { show() }
+  }
+
+  /** On the right half of the screen the pill keeps its right edge when it gets wider, so it never grows off the screen. */
+  private func onTheRight(_ frame: NSRect) -> Bool {
+    frame.midX > (pill.screen ?? NSScreen.main)?.visibleFrame.midX ?? 0
+  }
+
+  /** The top left corner of the closed pill, because it grows downwards. */
   private func saveCorner() {
-    UserDefaults.standard.set([Double(pill.frame.minX), Double(pill.frame.maxY)], forKey: "corner")
+    let left = onTheRight(pill.frame) ? pill.frame.maxX - size.width : pill.frame.minX
+    UserDefaults.standard.set([Double(left), Double(pill.frame.maxY)], forKey: "corner")
   }
 
   /** Where the user left it, unless that screen is gone. */
@@ -109,15 +119,16 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
   /** A screen came or went. The pill must never stay where nobody can see it. */
   @objc private func screensChanged() {
     let corner = savedCorner()
+    let open = pill.frame.size
     top = corner.y + size.height
-    pill.setFrameOrigin(NSPoint(x: corner.x, y: top - pill.frame.height))
-    grow(to: Double(pill.frame.height))
+    pill.setFrame(NSRect(origin: corner, size: size), display: false)
+    grow(to: open)
   }
 
-  private func grow(to height: Double) {
+  private func grow(to wanted: NSSize) {
     let old = pill.frame
-    let tall = min(max(CGFloat(height), size.height), 600)
-    var frame = NSRect(x: old.minX, y: top - tall, width: size.width, height: tall)
+    let wide = min(max(wanted.width, size.width), 400), tall = min(max(wanted.height, size.height), 600)
+    var frame = NSRect(x: onTheRight(old) ? old.maxX - wide : old.minX, y: top - tall, width: wide, height: tall)
     if let room = pill.screen?.visibleFrame, frame.minY < room.minY { frame.origin.y = room.minY }
     pill.setFrame(frame, display: true)
     pill.invalidateShadow()
@@ -135,7 +146,7 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     call.keyEquivalentModifierMask = [.control, .option]
     loginItem = NSMenuItem(title: "Open at login", action: #selector(switchLogin), keyEquivalent: "")
     let items = [
-      NSMenuItem(title: "Show Relay", action: #selector(show), keyEquivalent: ""), call, .separator(), loginItem!,
+      NSMenuItem(title: "Show or hide Relay", action: #selector(showOrHide), keyEquivalent: ""), call, .separator(), loginItem!,
       NSMenuItem(title: "Reload", action: #selector(reload), keyEquivalent: "")
     ]
     for item in items {
@@ -188,7 +199,7 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.frameInfo.isMainFrame, isRelay(message.frameInfo.securityOrigin), let said = message.body as? [String: Any] else { return }
-    if let height = said["height"] as? Double { grow(to: height) }
+    if let width = said["width"] as? Double, let height = said["height"] as? Double { grow(to: NSSize(width: width, height: height)) }
     if said["drag"] != nil { grip = (NSEvent.mouseLocation, pill.frame.origin) }
     if said["hide"] != nil { pill.orderOut(nil) }
     if said["browser"] != nil { NSWorkspace.shared.open(address) }
@@ -245,10 +256,10 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    grow(to: Double(size.height))
+    grow(to: NSSize(width: 280, height: size.height))
     webView.loadHTMLString("""
-      <meta name="color-scheme" content="light dark"><style>html{background:transparent}body{margin:0;height:62px;box-sizing:border-box;display:grid;place-items:center;
-      font:14px -apple-system;border-radius:31px;background:light-dark(#fff,#1c1b20);color:light-dark(#1f1b2d,#f3f1f7)}</style><body>\(address.host == "localhost" ? "Waiting for Relay…" : "Cannot reach Relay. Is Tailscale on?")
+      <meta name="color-scheme" content="light dark"><style>html{background:transparent}body{margin:0;height:44px;box-sizing:border-box;display:grid;place-items:center;
+      font:13px -apple-system;border-radius:22px;background:light-dark(#fff,#1c1b20);color:light-dark(#1f1b2d,#f3f1f7)}</style><body>\(address.host == "localhost" ? "Waiting for Relay…" : "Cannot reach Relay. Is Tailscale on?")
       """, baseURL: nil)
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.page.load(URLRequest(url: address)) }
   }

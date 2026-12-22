@@ -117,6 +117,7 @@ try {
     }
     const tab = await goOn(() => pill.click("#setup >> text=Connect"))
     await approve(tab, "auto")
+    await pill.click("#who")
     await pill.click("#gear")
     await pill.waitForSelector("text=Disconnect T3 Code")
     await tab.close()

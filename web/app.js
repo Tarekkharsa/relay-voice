@@ -95,14 +95,13 @@ const small = asks !== undefined || app !== undefined
  * from there Relay opens a small window of its own that stays above all of T3 Code.
  */
 const inT3 = !small && navigator.userAgentData !== undefined && !navigator.userAgentData.brands.some(({ brand }) => /Google Chrome|Microsoft Edge|Brave|Opera|Vivaldi/.test(brand))
-document.documentElement.classList.toggle("tile", inT3)
-if (small) document.documentElement.className = "floating small"
+if (small) document.documentElement.className = `floating small${app ? " app" : ""}`
 /** What is open under the widget: "bots", "said", "settings" or nothing. */
-let panel = inT3 || small ? null : "bots"
+let panel = small ? null : "bots"
 const show = (wanted) => {
   looking = null
   if (state.t3.state === "ready") pass = null
-  panel = panel === wanted ? null : wanted
+  panel = wanted
   if ($("notice").classList.contains("good")) say("")
   render()
   fit()
@@ -161,21 +160,19 @@ const render = () => {
   const who = person(), at = state.contacts.indexOf(who), works = state.t3.state === "ready", calls = state.calls.state === "ready"
   current = who.id
   if (panel === "said" || phone) look(who.id)
-  const fresh = isNew(who.id)
   draw("who", [at], () => [face(at)])
   $("app").style.setProperty("--bot", colours[at % 6])
   $("name").textContent = who.name
   $("status").textContent = told && floating && !small ? told // That window has no room for the notice itself.
-    : holding ? "Listening…" : live ? "Thinking…" : phone ? "Calling…" : state.busy[who.id] ? `${state.busy[who.id]}…` : fresh ? "Has a new result" : calls ? who.role : state.ears.state !== "ready" ? state.ears.text : state.voice.state === "starting" ? state.voice.text : about ? "Hold to answer" : "Hold to talk"
+    : holding ? "Listening…" : live ? "Thinking…" : phone ? "Calling…" : state.busy[who.id] ? `${state.busy[who.id]}…` : calls ? who.role : state.ears.state !== "ready" ? state.ears.text : state.voice.state === "starting" ? state.voice.text : about ? "Hold to answer" : "Hold to talk"
   $("app").classList.toggle("oncall", phone !== null && phone.since > 0)
   $("app").classList.toggle("busy", state.busy[who.id] !== undefined)
-  $("chat").classList.toggle("new", fresh || state.contacts.some((c) => isNew(c.id)))
+  for (const id of ["who", "bots"]) $(id).classList.toggle("new", state.contacts.some((c) => isNew(c.id)))
   $("call").hidden = !calls && !phone
   $("call").classList.toggle("end", phone !== null)
   $("call").setAttribute("aria-label", phone ? "Hang up" : `Call ${who.name}`)
   $("call").title = phone ? "Hang up" : `Call ${who.name}`
   $("mic").hidden = calls && !phone
-  $("close").hidden = !small || phone !== null
   $("mic").classList.toggle("talk", !calls && !phone)
   $("mic").classList.toggle("muted", phone?.muted ?? false)
   $("mic").title = !phone ? "Hold to talk" : phone.muted ? "Unmute" : "Mute"
@@ -190,8 +187,10 @@ const render = () => {
   $("needs").hidden = !need || !works || phone !== null || (small && panel !== null) || (floating !== null && !small)
   if (!$("needs").hidden) draw("needs", [need, turn, waiting.length, about, state.calls.state, state.ears.state], () => card(need, turn, waiting.length))
   if (need && $("needs").hidden && !phone && !live && !holding && !told && !state.busy[who.id]) $("status").textContent = headline(need)
-  $("panel").hidden = panel === null
-  for (const [button, name] of [["who", "bots"], ["chat", "said"], ["gear", "settings"]]) $(button).setAttribute("aria-expanded", String(panel === name))
+  $("sheet").hidden = panel === null
+  $("who").setAttribute("aria-expanded", String(panel !== null))
+  for (const [button, name] of [["bots", "bots"], ["chat", "said"], ["gear", "settings"]]) $(button).setAttribute("aria-pressed", String(panel === name))
+  $("title").textContent = { bots: "Bots", said: who.name, settings: "Settings" }[panel] ?? ""
   $("status").title = $("status").textContent
   document.documentElement.classList.toggle("away", out)
   if (panel) draw("panel", [panel, ...panels[panel].data(who, works, calls)], () => panels[panel].build(who, works, calls).filter(Boolean))
@@ -200,12 +199,12 @@ const render = () => {
 
 const panels = {
   bots: {
-    data: () => [state.contacts.map((c) => [c.id, c.name, c.role, isNew(c.id)]), current, state.busy, floating !== null],
+    data: () => [state.contacts.map((c) => [c.id, c.name, c.role, isNew(c.id)]), current, state.busy, floating !== null, phone !== null],
     build: () => [
       ...state.contacts.map((c, i) =>
         el("button", { type: "button", className: `bot${state.busy[c.id] ? " busy" : ""}`, onclick: () => choose(c.id), attrs: { "aria-current": String(c.id === current) } },
           face(i), el("span", {}, el("b", { textContent: c.name }), el("small", { textContent: state.busy[c.id] ? `${state.busy[c.id]}…` : isNew(c.id) ? "Has a new result" : c.role })), isNew(c.id) ? el("i") : null)),
-      el("p", { textContent: "Need another one? Ask Kit." }),
+      el("div", { className: "row ends" }, el("small", { textContent: "Need another one? Ask Kit." }), small && !phone ? link("Hide Relay", hide) : null),
       touch || floating || inT3 ? null : el("button", { type: "button", className: "plain", textContent: "Use on phone", onclick: carry })
     ]
   },
@@ -377,7 +376,7 @@ const bars = [...document.querySelectorAll("#wave i")]
 let sound = bars.map(() => [0, false])
 const drawWave = (loud, bot) => {
   sound = [...sound.slice(1), [loud, bot]]
-  sound.forEach(([size, bot], i) => { bars[i].style.height = `calc(var(--bar) * ${Math.max(2, Math.min(1, size) * 26)})`; bars[i].style.opacity = bot ? 1 : 0.4 })
+  sound.forEach(([size, bot], i) => { bars[i].style.height = `${Math.max(2, Math.min(1, size) * 20)}px`; bars[i].style.opacity = bot ? 1 : 0.4 })
 }
 
 /** The version this page belongs to, and how many times in a row Relay did not answer. */
@@ -436,7 +435,9 @@ const carry = () => attempt(async () => {
 })
 /** The widget in its own small window above all others, such as T3 Code. The page behind it must stay open. */
 let floating = small ? window : null
-const size = small ? { width: 368, height: 62 } : { width: 348, height: 76 }
+const size = { width: 280, height: 44 }
+/** The Mac app's pill is only this wide while nothing is open under it. */
+const narrow = 184
 /**
  * The same idea inside T3 Code, whose desktop app lets a page open a small window without a frame, above the app. There
  * is only one, whichever thread asks: it holds a lock while it is open, and every Relay page reaches it over a channel.
@@ -453,8 +454,8 @@ const popOut = async (from, dial = true) => {
   // Where the user left it, but always on this screen: the other one may be unplugged by now.
   const { availLeft: x, availTop: y, availWidth, availHeight } = screen
   const spot = JSON.parse(localStorage.getItem("relay.spot") ?? "null") ?? [Infinity, y + 72]
-  const left = Math.max(x, Math.min(spot[0], x + availWidth - 392)), top = Math.max(y, Math.min(spot[1], y + availHeight - 120))
-  out = window.open("/", "relay", `popup,width=368,height=62,left=${left},top=${top},frame=false,alwaysOnTop=true,transparent=true,resizable=false,fullscreenable=false,title=Relay`) !== null
+  const left = Math.max(x, Math.min(spot[0], x + availWidth - 304)), top = Math.max(y, Math.min(spot[1], y + availHeight - 120))
+  out = window.open("/", "relay", `popup,width=${size.width},height=${size.height},left=${left},top=${top},frame=false,alwaysOnTop=true,transparent=true,resizable=false,fullscreenable=false,title=Relay`) !== null
   if (out) localStorage.setItem("relay.pill", "open")
   render()
   return out
@@ -470,9 +471,16 @@ if (small) {
   pill.onmessage = ({ data }) => { window.focus(); if (data) obey(data) }
   if (!app) addEventListener("pagehide", () => localStorage.setItem("relay.spot", JSON.stringify([screenX, screenY])))
 }
-if (app) $("pill").addEventListener("pointerdown", (e) => { if (e.button === 0 && !e.target.closest("button")) app.postMessage({ drag: true }) })
-// Closed on purpose, so it stays closed. Otherwise the next Relay page in T3 Code brings it back.
-$("close").onclick = () => { if (app) return app.postMessage({ hide: true }); localStorage.removeItem("relay.pill"); window.close() }
+/** Where the mouse went down. The Mac's window follows the mouse, so only the place on the screen tells a drag from a click. */
+let grab = null
+if (app) $("pill").addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || e.target.closest("#mic,#call")) return
+  grab = [e.screenX, e.screenY]
+  app.postMessage({ drag: true })
+})
+const dragged = (e) => grab !== null && e.detail > 0 && Math.hypot(e.screenX - grab[0], e.screenY - grab[1]) > 3
+/** On purpose, so it stays away. Otherwise the next Relay page in T3 Code brings it back. */
+const hide = () => { if (app) return app.postMessage({ hide: true }); localStorage.removeItem("relay.pill"); window.close() }
 addEventListener("click", () => out && pill.postMessage(null))
 const float = async () => {
   if (floating || touch || inT3 || !("documentPictureInPicture" in window)) return
@@ -492,19 +500,24 @@ const float = async () => {
   floating.addEventListener("keyup", keyUp)
   floating.addEventListener("pagehide", () => { floating = null; document.body.prepend($("app")); panel = phone ? "said" : "bots"; render() })
 }
-/** Room for the panel. Browsers allow this only right after a click. */
+/** Room for what is open under the pill. Browsers allow this only right after a click. */
 const fit = () => {
   if (!floating) return
-  const under = small ? [$("notice"), $("setup"), $("needs")].filter((part) => !part.hidden).map((part) => part.offsetHeight + 8) : []
-  if (panel !== null) under.push($("panel").scrollHeight + 12)
-  const height = Math.min(small ? 580 : 420, under.reduce((sum, part) => sum + part, size.height))
-  if (small && innerHeight === height) return
-  if (app) return app.postMessage({ height })
-  try { floating.resizeTo(size.width + floating.outerWidth - floating.innerWidth, height + floating.outerHeight - floating.innerHeight) } catch {}
+  const under = small ? [$("notice"), $("setup"), $("needs")].filter((part) => !part.hidden) : []
+  const open = panel !== null || under.length > 0, width = app && !open ? narrow : size.width
+  $("app").classList.toggle("open", open) // First the width, because the heights depend on it.
+  const parts = under.map((part) => part.offsetHeight + 6)
+  if (panel !== null) parts.push($("bar").offsetHeight + $("panel").scrollHeight + 8)
+  const height = Math.min(460, parts.reduce((sum, part) => sum + part, size.height))
+  if (small && innerHeight === height && innerWidth === width) return
+  if (app) return app.postMessage({ width, height })
+  try { floating.resizeTo(width + floating.outerWidth - floating.innerWidth, height + floating.outerHeight - floating.innerHeight) } catch {}
 }
 // Chrome may float the widget by itself when the user leaves this tab during a call.
 try { navigator.mediaSession.setActionHandler("enterpictureinpicture", () => { if (phone) float() }) } catch {}
-$("who").onclick = () => state && show("bots")
+$("who").onclick = $("middle").onclick = (e) => state && !dragged(e) && show(panel === null ? "bots" : null)
+$("close").onclick = () => state && show(null)
+$("bots").onclick = () => state && show("bots")
 $("chat").onclick = () => state && show("said")
 $("gear").onclick = () => state && show("settings")
 // ------------------------------------------------------------------------------------------- sound
@@ -752,7 +765,7 @@ hold.onclick = () => mute()
 hold.oncontextmenu = (e) => e.preventDefault()
 const busyKey = (target) => target.closest?.("input,select,dialog") || (target.closest?.("button,a,summary") && target !== hold)
 const keyDown = (e) => {
-  if (e.code === "Escape") { if (playing.length || live) hush(); else if (small && panel) show(panel) }
+  if (e.code === "Escape") { if (playing.length || live) hush(); else if (small && panel) show(null) }
   if (e.code !== "Space" || !state || busyKey(e.target)) return
   e.preventDefault()
   if (e.repeat) return
