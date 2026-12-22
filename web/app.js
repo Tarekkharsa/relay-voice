@@ -83,10 +83,10 @@ const icons = {
 const icon = (name) => `<svg aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`
 const copyButton = (text) => {
   const button = el("button", { type: "button", className: "tool", title: "Copy", innerHTML: icon("copy"), attrs: { "aria-label": "Copy" } })
-  button.onclick = () => toClipboard(text).then(() => {
-    button.innerHTML = icon("done")
-    button.classList.add("good")
-    setTimeout(() => { button.innerHTML = icon("copy"); button.classList.remove("good") }, 1500)
+  button.onclick = ({ currentTarget: pressed }) => toClipboard(text).then(() => {
+    pressed.innerHTML = icon("done")
+    pressed.classList.add("good")
+    setTimeout(() => { pressed.innerHTML = icon("copy"); pressed.classList.remove("good") }, 1500)
   }, () => say("The browser did not allow copying. Select the text and copy it yourself."))
   return button
 }
@@ -110,11 +110,30 @@ const face = (index) => {
 // ----------------------------------------------------------------------------------------- drawing
 const drawn = {}
 /** Redraw a part only when its data changed, so focus and open menus are never lost. */
-const draw = (id, data, build) => {
+const draw = (id, data, build, put = (part, nodes) => part.replaceChildren(...nodes)) => {
   const key = JSON.stringify(data)
   if (drawn[id] === key) return
   drawn[id] = key
-  $(id).replaceChildren(...build())
+  put($(id), build())
+}
+/**
+ * Change only what is different, so nothing blinks while a bot talks and every word is a redraw. Only for parts whose
+ * buttons do not hold on to their own node.
+ */
+const patch = (parent, nodes) => {
+  const old = [...parent.childNodes]
+  nodes.forEach((fresh, i) => {
+    const node = old[i]
+    if (!node) return parent.append(fresh)
+    if (node.nodeName !== fresh.nodeName || node.className !== fresh.className) return node.replaceWith(fresh)
+    if (node.nodeType === 3) { if (node.data !== fresh.data) node.data = fresh.data; return }
+    for (const { name } of [...node.attributes]) if (!fresh.hasAttribute(name)) node.removeAttribute(name)
+    for (const { name, value } of fresh.attributes) if (node.getAttribute(name) !== value) node.setAttribute(name, value)
+    node.onclick = fresh.onclick
+    node.ontoggle = fresh.ontoggle
+    patch(node, [...fresh.childNodes])
+  })
+  for (const node of old.slice(nodes.length)) node.remove()
 }
 const person = () => state.contacts.find((c) => c.id === current) ?? state.contacts[0]
 
@@ -278,15 +297,20 @@ const render = () => {
   $("write").hidden = panel !== "said" || !works
   $("words").placeholder = `Write to ${who.name}…`
   if (panel) {
-    draw("panel", [panel, ...panels[panel].data(who, works, calls)], () => panels[panel].build(who, works, calls).filter(Boolean))
-    // A new reply is read from its first line.
-    const last = panel === "said" ? $("panel").querySelector(".talk > :last-child") : null
-    if (last && last.dataset.at !== readFrom) { readFrom = last.dataset.at; $("panel").scrollTop = last.offsetTop - $("panel").offsetTop - 6 }
+    draw("panel", [panel, ...panels[panel].data(who, works, calls)], () => panels[panel].build(who, works, calls).filter(Boolean), panel === "settings" || drawnPanel !== panel ? undefined : patch)
   }
-  if (small) fit()
+  drawnPanel = panel
+  const full = small ? fit() : $("panel").scrollHeight > $("panel").clientHeight + 1
+  // A new reply is read from its first line. It is the same reply while it only gets longer.
+  const last = panel === "said" ? $("panel").querySelector(".talk > :last-child") : null
+  if (!last || !full) return
+  const words = (last.querySelector(".spoken") ?? last).textContent, goesOn = readFrom !== "" && (words.startsWith(readFrom) || readFrom.startsWith(words))
+  readFrom = words
+  if (!goesOn) $("panel").scrollTop = last.offsetTop - $("panel").offsetTop - 6
 }
 
-let readFrom = ""
+/** The words of the reply that the user reads now, and the panel on the screen. */
+let readFrom = "", drawnPanel = null
 const panels = {
   bots: {
     data: () => [state.contacts.map((c) => [c.id, c.name, c.role, isNew(c.id)]), current, state.busy, floating !== null, phone !== null],
@@ -423,7 +447,7 @@ const access = () => {
       openT3(pass)]),
     ...state.computers.map(({ access, awake, name }) => el("div", { className: "row" }, el("span", { textContent: name }), el("small", { textContent: awake ? levels[access] ?? access : "Not reachable" }))),
     // T3 Code takes the lower of the two, so both must be high enough.
-    weak.length ? note(`On ${weak.map(({ name }) => name).join(" and ")}, your bots cannot write to threads that you started. Both need Full access: “Access” above, and the link. For the link, open T3 Code on this computer → Settings → Environments → Linked environments. Press Forget, link it again and choose Full access.`) : null
+    weak.length ? note(`On ${weak.map(({ name }) => name).join(" and ")}, your bots cannot write to threads that you started. Both need Full access: “Access” above, and the link. For the link, open T3 Code on this computer → Settings → Environments → Linked environments. Press Link, choose the same computer again and then Full access.`) : null
   ]
 }
 /** OpenAI's page and the code to type there, while the user signs in for the ChatGPT way. */
@@ -686,18 +710,22 @@ const float = async () => {
 }
 /** The Mac app makes its whole window bigger. A phone has its own size. */
 const scale = () => { if (app) app.postMessage({ width: innerWidth, height: innerHeight, zoom: prefs.size }); else if (!small && !touch) { document.documentElement.style.zoom = prefs.size; document.documentElement.style.setProperty("--size", prefs.size) } }
-/** Room for what is open under the pill. Browsers allow this only right after a click. */
+/** Room for what is open under the pill. Browsers allow this only right after a click. Says if it is not enough for all of it. */
 const fit = () => {
-  if (!floating) return
+  if (!floating) return false
   const under = small ? [$("notice"), $("setup"), $("needs")].filter((part) => !part.hidden) : []
   const open = panel !== null || under.length > 0, width = app && !open ? narrow : size.width
   $("app").classList.toggle("open", open) // First the width, because the heights depend on it.
   const parts = under.map((part) => part.offsetHeight + 6)
   if (panel !== null) parts.push([$("bar"), $("fresh"), $("write")].reduce((sum, part) => sum + part.offsetHeight, 0) + $("panel").scrollHeight + 8)
-  const height = Math.min(540, parts.reduce((sum, part) => sum + part, size.height))
-  if (small && Math.abs(innerHeight - height) < 2 && Math.abs(innerWidth - width) < 2) return
-  if (app) return app.postMessage({ width, height, zoom: prefs.size })
+  const wanted = parts.reduce((sum, part) => sum + part, size.height), full = wanted > 540
+  // A line that comes and goes while a bot works must not make the window jump.
+  const steady = panel === "said" && (phone || live || state?.busy[current]) && innerHeight > wanted && innerHeight - wanted < 90
+  const height = steady ? innerHeight : Math.min(540, wanted)
+  if (small && Math.abs(innerHeight - height) < 2 && Math.abs(innerWidth - width) < 2) return full
+  if (app) { app.postMessage({ width, height, zoom: prefs.size }); return full }
   try { floating.resizeTo(width + floating.outerWidth - floating.innerWidth, height + floating.outerHeight - floating.innerHeight) } catch {}
+  return full
 }
 // Chrome may float the widget by itself when the user leaves this tab during a call.
 try { navigator.mediaSession.setActionHandler("enterpictureinpicture", () => { if (phone) float() }) } catch {}

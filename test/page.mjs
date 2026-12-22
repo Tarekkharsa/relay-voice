@@ -99,6 +99,18 @@ try {
   await page.click("text=Unpin")
   await page.waitForSelector(".pin", { state: "detached" })
 
+  // A reply that gets longer keeps its place on the page. Building it again for every word would blink.
+  await page.evaluate(() => { document.querySelector(".reply").mark = 1 })
+  state.busy = { atlas: "Thinking" }
+  for (const more of [" Bye.", " Bye. See you."]) {
+    state.talk = { atlas: [...state.talk.atlas.slice(0, 1), { from: "bot", text: `You are welcome.${more}`, at: `5${more}` }] }
+    await next()
+    await page.waitForSelector(`.reply >> text=You are welcome.${more}`)
+    assert.ok(await page.evaluate(() => document.querySelector(".reply").mark === 1), "the reply was built again")
+  }
+  await page.click(".reply > .tools [aria-label=Copy]")
+  assert.equal((await told("copy")).at(-1), "You are welcome. Bye. See you.", "a changed reply copies its new words")
+
   // What the bot does now, and the way to stop it.
   state.busy = { atlas: "Searching Slack" }
   await next()

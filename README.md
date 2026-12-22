@@ -203,7 +203,7 @@ Bots that run on Claude can also use the accounts you connected in Claude itself
 **Another computer:** install Relay on the computer you use. It needs T3 Code there, and nothing else. Do your projects live
 on a second computer? Link that one in T3 Code under **Settings → Environments → Linked environments**, and your bots work
 there too. The link has its own access: choose **Full access** there as well if the bots should write to threads with full
-access on that computer. To change it later, press **Forget** and link again.
+access on that computer. To change it later, link the same computer again.
 
 **Your phone:** press the bot's face, then **Use on phone**, and scan the code. The phone needs Tailscale, signed in as you,
 and the computer with Relay must be awake.
