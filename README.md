@@ -2,7 +2,7 @@
 
 **Call an AI on the phone, and it does the work in [T3 Code](https://github.com/pingdotgg/t3code) while you talk.**
 
-![Relay during a call](docs/widget.png)
+<img src="docs/widget.png" alt="Relay during a call" width="204">
 
 Say "open a thread that fixes the login bug". Relay asks what it needs to know, starts the thread in the right project,
 opens it on your screen and tells you when it is done. Relay holds only the call. Typing, results, models and approvals
@@ -58,7 +58,7 @@ If Relay cannot find `codex` or `t3`, run `relay start` in a terminal where they
 
 ## Three ways to talk
 
-<img src="docs/settings.png" alt="The settings: Free, ChatGPT or API key" width="400">
+<img src="docs/settings.png" alt="The settings: Free, ChatGPT or API key" width="300">
 
 Pick one in the settings. You can change it any time.
 
