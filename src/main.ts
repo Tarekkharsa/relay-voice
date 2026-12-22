@@ -5,6 +5,8 @@ import * as Calls from "./Calls.ts"
 import { config } from "./Config.ts"
 import * as Door from "./Door.ts"
 import * as Ears from "./Ears.ts"
+import * as Journal from "./Journal.ts"
+import * as Mornings from "./Mornings.ts"
 import * as Needs from "./Needs.ts"
 import * as Plug from "./Plug.ts"
 import * as Relay from "./Relay.ts"
@@ -12,6 +14,7 @@ import * as Server from "./Server.ts"
 import * as Store from "./Store.ts"
 import * as T3 from "./T3.ts"
 import * as Team from "./Team.ts"
+import * as Update from "./Update.ts"
 import * as Voice from "./Voice.ts"
 
 /** Swap a vendor by replacing one line here. Nothing else in Relay changes. */
@@ -25,10 +28,10 @@ const Engines = Layer.mergeAll(
 
 const App = Server.layer.pipe(
   Layer.provide([Door.layer, Plug.layer]),
-  Layer.provide(Away.layer),
+  Layer.provide([Away.layer, Mornings.layer, Update.layer]),
   Layer.provide(Relay.layer),
   Layer.provide(Engines),
-  Layer.provide([Store.layer, T3.layer]),
+  Layer.provide([Store.layer, T3.layer, Journal.layer]),
   Layer.provide([NodeServices.layer, NodeHttpClient.layerUndici])
 )
 

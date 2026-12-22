@@ -67,6 +67,8 @@ PLIST
   # Replace the old one only now that the new one is complete.
   osascript -e 'if application id "app.relay.pill" is running then tell application id "app.relay.pill" to quit' >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -xq Relay || break; sleep 0.3; done
+  # A program in the background may not ask another app to quit. Then this ends the old one, and only that one.
+  pkill -f "^$app/Contents/MacOS/Relay" 2>/dev/null || true
   mkdir -p "$HOME/Applications"
   rm -rf "$app"
   mv "$new" "$app"

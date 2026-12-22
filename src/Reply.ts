@@ -36,6 +36,8 @@ export interface Answer {
   readonly broken: boolean
   /** The thread to open in T3 Code on the user's screen, as an address its desktop app understands. */
   readonly open?: string
+  /** Text for the user's clipboard. It is in `shown` too. */
+  readonly copy?: string
   /** The user asked to end the call, in words Relay did not know. */
   readonly hangup?: boolean
 }
@@ -53,6 +55,7 @@ export const split = (text: string): Answer => {
   const bots: Array<ContactDraft> = []
   let broken = false
   let open: string | undefined
+  let copy: string | undefined
   let hangup = false
   const shown = text.replace(/<contact>([\s\S]*?)<\/contact>/g, (_, body: string) => {
     const draft = decodeContact(body.trim())
@@ -62,11 +65,14 @@ export const split = (text: string): Answer => {
   }).replace(/<open>([\s\S]*?)<\/open>/g, (_, link: string) => {
     open ??= threadAddress(link)
     return ""
+  }).replace(/<copy>\n?([\s\S]*?)\n?<\/copy>/g, (_, text: string) => {
+    if (text.trim() !== "") copy ??= text
+    return text
   }).replace(/<hangup ?\/?>/g, () => {
     hangup = true
     return ""
   }).replace(/\n{3,}/g, "\n\n").trim()
   const first = shown.split(/\n\s*\n/)[0]!.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/^\s*[-•]\s+/gm, "")
   const spoken = tidy(first)
-  return { shown, bots, broken, ...(open === undefined ? {} : { open }), ...(hangup ? { hangup } : {}), spoken: spoken.length <= 420 ? spoken : `${spoken.slice(0, 420).replace(/\s+\S*$/, "")}…` }
+  return { shown, bots, broken, ...(open === undefined ? {} : { open }), ...(copy === undefined ? {} : { copy }), ...(hangup ? { hangup } : {}), spoken: spoken.length <= 420 ? spoken : `${spoken.slice(0, 420).replace(/\s+\S*$/, "")}…` }
 }

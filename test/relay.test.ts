@@ -14,6 +14,7 @@ const { Away } = await import("../src/Away.ts")
 const { Calls } = await import("../src/Calls.ts")
 const { Ears } = await import("../src/Ears.ts")
 const { Needs } = await import("../src/Needs.ts")
+const Journal = await import("../src/Journal.ts")
 const Plug = await import("../src/Plug.ts")
 const { Relay, layer } = await import("../src/Relay.ts")
 const Store = await import("../src/Store.ts")
@@ -41,12 +42,12 @@ const run = <A, E>(body: (relay: (typeof Relay)["Service"]) => Effect.Effect<A, 
     Layer.succeed(Ears, Ears.of({ status: ready, hear: () => Effect.succeed("spoken words") })),
     Layer.succeed(Voice, Voice.of({ status: ready, say: () => Effect.succeed(new Uint8Array([1])) })),
     Layer.succeed(Team, Team.of(team)),
-    Layer.succeed(Needs, Needs.of({ all: Effect.succeed(needs.all), news: needs.news, answer: () => Effect.die("no") }))
+    Layer.succeed(Needs, Needs.of({ all: Effect.succeed(needs.all), computers: Effect.succeed([]), news: needs.news, answer: () => Effect.die("no") }))
   )
   return Effect.runPromise(
     Effect.flatMap(Relay, body).pipe(
       Effect.scoped,
-      Effect.provide(layer.pipe(Layer.provide(engines), Layer.provide(Store.layer), Layer.provide(NodeServices.layer)))
+      Effect.provide(layer.pipe(Layer.provide(engines), Layer.provide([Store.layer, Journal.layer]), Layer.provide(NodeServices.layer)))
     )
   )
 }
@@ -279,3 +280,31 @@ test("a bot knows which threads wait for the user, and which one they look at", 
         yield* Fiber.interrupt(fiber)
       }), line.open, desks((_, text) => { asked.push(text); return "Done." }), { all: [database, need("b", "Docs", { kind: "done" })], news: Queue.take(news) }))
   })))
+
+test("words typed during a call go to the desk, and the bot answers in the call", () =>
+  Effect.runPromise(Effect.gen(function*() {
+    const line = yield* phone
+    yield* Effect.promise(() => run((relay) =>
+      Effect.gen(function*() {
+        const { events, fiber } = yield* callUntilEnd(relay, "atlas")
+        const typed = [...(yield* Stream.runCollect(relay.turn("atlas", { text: "Write the mail" })))]
+        assert.deepEqual(typed, [{ type: "heard", text: "Write the mail" }])
+        assert.match(yield* Queue.take(line.told), /typed this instead of saying it: “Write the mail”/)
+        assert.match(yield* Queue.take(line.told), /^The result: Here it is\./)
+        assert.deepEqual(events.find((e) => e.type === "copy"), { type: "copy", text: "Hi Sam" })
+        assert.deepEqual((yield* relay.saved).messages.filter((m) => m.contactId === "atlas").slice(-2).map((m) => [m.from, m.text]), [["you", "Write the mail"], ["bot", "Here it is.\n\nHi Sam"]])
+        yield* relay.turn("atlas", { text: "Call Kit" }).pipe(Stream.runDrain)
+        while (!events.some((e) => e.type === "transfer")) yield* Effect.sleep("20 millis")
+        yield* Fiber.interrupt(fiber)
+      }), line.open, desks(() => "Here it is.\n\n<copy>Hi Sam</copy>")))
+  })))
+
+test("a morning brief is kept as one, and changes nothing else", () => {
+  const asked: Array<string> = []
+  return run((relay) =>
+    Effect.gen(function*() {
+      assert.equal(yield* relay.brief, true)
+      assert.match(asked[0]!, /Only look\. Send, answer, change and start nothing/)
+      assert.equal((yield* relay.saved).messages.at(-1)!.kind, "brief")
+    }), noCalls, desks((_, text) => { asked.push(text); return "One thread waits.\n\n- Login fix" }))
+})

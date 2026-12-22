@@ -116,6 +116,27 @@ const steps: Record<string, string> = {
   subagent: "Working with a helper",
   assistant_message: "Writing the answer"
 }
+/** T3 Code's own tools, by the start of their name. */
+const t3Steps: ReadonlyArray<readonly [RegExp, string]> = [
+  [/t3_thread_wait/, "Waiting for a thread"],
+  [/t3_thread_launch|create_threads/, "Starting a thread"],
+  [/t3_thread_send/, "Writing to a thread"],
+  [/t3_pending_request/, "Answering a thread"],
+  [/delegate_task|^(Agent|Task)$/, "Starting a helper"],
+  [/t3_(thread|project|environment)/, "Looking at your threads"],
+  [/pull_request|ci_logs/, "Looking at pull requests"]
+]
+const apps = ["Slack", "Gmail", "Calendar", "Drive", "Jira", "Confluence", "Kibana", "GitHub", "Notion", "Linear", "Outlook", "Teams"]
+/** What the user reads while a bot works. Pure. */
+export const stepOf = ({ text, type }: { readonly type: string; readonly text?: string | null | undefined }): string | undefined => {
+  const tool = /"toolName":"([^"]+)"/.exec(text ?? "")?.[1]
+  if (tool === undefined) return steps[type]
+  const own = t3Steps.find(([name]) => name.test(tool))
+  if (own !== undefined) return own[1]
+  // Executor's tools carry the app only in what they are asked to do.
+  const app = apps.find((name) => (/executor|call|search/i.test(tool) ? text! : tool).toLowerCase().includes(name.toLowerCase()))
+  return app === undefined ? "Using a tool" : `${/search|list|find/i.test(text!) ? "Searching" : "Working in"} ${app}`
+}
 
 const make = Effect.gen(function*() {
   const t3 = yield* T3
@@ -261,11 +282,11 @@ const make = Effect.gen(function*() {
       }
       if (!over(thread.status)) {
         working = true
-        const { items, thread: now } = yield* t3.tool("t3_thread_read", { threadId: thread.threadId, view: "activity", limit: 3, maxCharsPerItem: 60 }, Read)
+        const { items, thread: now } = yield* t3.tool("t3_thread_read", { threadId: thread.threadId, view: "activity", limit: 3, maxCharsPerItem: 400 }, Read)
         const last = items.findLast((i) => i.type !== "user_message" && i.type !== "checkpoint")
         yield* setBusy(id, (now.pendingRequestCount ?? 0) > 0
           ? "Needs your OK in T3 Code"
-          : (last === undefined ? undefined : steps[last.type]) ?? "Thinking")
+          : (last === undefined ? undefined : stepOf(last)) ?? "Thinking")
         continue
       }
       if (awaited.has(run)) continue // Whoever asked is about to get it.

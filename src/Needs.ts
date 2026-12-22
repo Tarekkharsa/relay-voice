@@ -4,7 +4,7 @@
  */
 import { Clock, Context, Effect, Layer, Queue, Ref, Schema } from "effect"
 import { config } from "./Config.ts"
-import { Access, type Need, Question } from "./Domain.ts"
+import { Access, type Computer, type Need, Question } from "./Domain.ts"
 import { threadAddress } from "./Reply.ts"
 import { Store } from "./Store.ts"
 import { T3, T3Error } from "./T3.ts"
@@ -12,6 +12,8 @@ import { T3, T3Error } from "./T3.ts"
 export class Needs extends Context.Service<Needs, {
   /** Questions first, then approvals, failures and finished work. The newest of each comes first. */
   readonly all: Effect.Effect<ReadonlyArray<Need>>
+  /** The user's other computers, as T3 Code links them. */
+  readonly computers: Effect.Effect<ReadonlyArray<Computer>>
   /** Answer a thread's one question. The thread goes on at once. */
   readonly answer: (id: string, answer: string) => Effect.Effect<void, T3Error>
   /** The next one that just appeared. */
@@ -79,6 +81,7 @@ const make = Effect.gen(function*() {
   const store = yield* Store
   const now = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<Need>>>(new Map())
   const news = yield* Queue.unbounded<Need>()
+  const computers = yield* Ref.make<ReadonlyArray<Computer>>([])
   /** Answered here. T3 Code may still list a question for a moment. */
   const answered = new Set<string>()
   const seen = new Map<string, Seen>()
@@ -151,13 +154,14 @@ const make = Effect.gen(function*() {
   const forget = (key: string) => Ref.update(now, (all) => new Map([...all].filter(([place]) => place !== key)))
 
   const here = Effect.gen(function*() {
-    if ((yield* t3.status).state !== "ready") return yield* Ref.set(now, new Map())
+    if ((yield* t3.status).state !== "ready") return yield* Effect.andThen(Ref.set(computers, []), Ref.set(now, new Map()))
     yield* look({ access: yield* t3.access })
   })
   /** The user's other computers. A slow one must not hold up the news from this one. */
   const elsewhere = Effect.gen(function*() {
     if ((yield* t3.status).state !== "ready") return
     const { links } = yield* t3.tool("t3_environment_links", {}, Links)
+    yield* Ref.set(computers, links.map((l) => ({ name: l.label, access: l.access ?? "auto", awake: l.status === "reachable" })))
     const awake = links.filter((l) => l.status === "reachable"), access = yield* t3.access
     for (const key of (yield* Ref.get(now)).keys()) if (key !== "" && !awake.some((l) => l.environmentId === key)) yield* forget(key)
     yield* Effect.forEach(awake, (l) => Effect.ignore(look({
@@ -172,11 +176,16 @@ const make = Effect.gen(function*() {
   yield* regularly(here, config.deskSeconds)
   yield* regularly(elsewhere, config.deskSeconds * 4)
 
-  const all = Effect.map(Ref.get(now), (places) =>
-    [...places.values()].flat().sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.at.localeCompare(a.at)))
+  const all = Effect.gen(function*() {
+    const several = (yield* Ref.get(computers)).length > 0
+    return [...(yield* Ref.get(now)).values()].flat()
+      .map((need) => several && need.computer === undefined ? { ...need, computer: "this computer" } : need)
+      .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.at.localeCompare(a.at))
+  })
 
   return Needs.of({
     all,
+    computers: Ref.get(computers),
     news: Queue.take(news),
     answer: Effect.fn("Needs.answer")(function*(id, answer) {
       const need = (yield* all).find((need) => need.id === id)
@@ -185,7 +194,7 @@ const make = Effect.gen(function*() {
       if (need.questions.length > 1) return yield* new T3Error({ why: "refused", message: "This thread has more than one question. Answer them in T3 Code, or tell a bot." })
       yield* t3.tool("t3_pending_request", { action: "respond", requestId: need.requestId, threadId: need.threadId, ...where(need), answers: { [question.id]: answer } }, Schema.Unknown)
       answered.add(need.requestId)
-      yield* Ref.update(now, (places) => new Map([...places].map(([key, needs]) => [key, needs.filter((n) => n !== need)])))
+      yield* Ref.update(now, (places) => new Map([...places].map(([key, needs]) => [key, needs.filter((n) => n.id !== id)])))
     })
   })
 })

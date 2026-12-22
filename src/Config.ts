@@ -15,6 +15,8 @@ export const config = {
   version: String(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version),
   port: Number(env.RELAY_PORT ?? 4820),
   savedFile,
+  /** What happened lately. Only you can read this file. */
+  journalFile: savedFile.replace(/\.json$/, "") + ".activity.jsonl",
   /** Relay's own sign-in to T3 Code. Only you can read this file. */
   t3KeyFile: savedFile.replace(/\.json$/, "") + ".t3-key",
   /** The user's own OpenAI key for live voice, if they gave one. Only you can read this file. */
@@ -39,6 +41,10 @@ export const config = {
     claude: { instanceId: "claudeAgent", model: env.RELAY_DESK_CLAUDE ?? "claude-sonnet-5-5", options: { effort: "low" } },
     chatgpt: { instanceId: "codex", model: env.RELAY_DESK_CHATGPT ?? "gpt-6.2-sol", options: { reasoningEffort: "low" } }
   },
+  /** Where the newest installer is. Relay looks there a few times a day, unless RELAY_UPDATES is "off". */
+  installer: env.RELAY_INSTALLER ?? "https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh",
+  /** Only an installed Relay updates itself, never a developer's own copy. */
+  updates: env.RELAY_UPDATES !== "off" && root === join(homedir(), ".relay", "app"),
   tailscale: env.RELAY_TAILSCALE ?? "tailscale",
   /** A live call nobody speaks on ends by itself, so an open microphone is never forgotten. */
   quietMinutes: Number(env.RELAY_QUIET_MINUTES ?? 15),

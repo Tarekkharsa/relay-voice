@@ -13,12 +13,15 @@ import { config } from "./Config.ts"
 import { CallEvent, TurnEvent } from "./Domain.ts"
 import { Door } from "./Door.ts"
 import { Ears } from "./Ears.ts"
+import { Journal } from "./Journal.ts"
+import { Mornings } from "./Mornings.ts"
 import { Needs } from "./Needs.ts"
 import { peerOf } from "./Peer.ts"
 import { aloud } from "./People.ts"
 import { Plug } from "./Plug.ts"
 import { Relay, type Said } from "./Relay.ts"
 import { T3 } from "./T3.ts"
+import { Update } from "./Update.ts"
 import { Voice } from "./Voice.ts"
 import { pickSpeed, pickVoice, voices } from "./Voices.ts"
 
@@ -34,24 +37,30 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
   const t3 = yield* T3
   const away = yield* Away
   const needs = yield* Needs
+  const journal = yield* Journal
+  const morning = yield* Mornings
+  const update = yield* Update
+  const waiting = Effect.zipWith(needs.all, morning.brief, (all, brief) => brief === undefined ? all : [...all, brief])
   const goOn = yield* Ref.make<{ readonly step: typeof GoOn.Type; readonly until: number } | undefined>(undefined)
   return handlers.handleAll({
     snapshot: () =>
       Effect.gen(function*() {
         const { contacts, messages } = yield* relay.saved
         const key = yield* calls.key
-        const next = yield* Ref.get(goOn)
+        const next = yield* Ref.get(goOn), newer = yield* update.newer
         return {
           contacts,
-          latest: Object.fromEntries(messages.map((m) => [m.contactId, m])),
-          results: Object.fromEntries(messages.filter((m) => m.kind === "work").map((m) => [m.contactId, m])),
+          talk: Object.fromEntries(contacts.map(({ id }) => [id, messages.filter((m) => m.contactId === id).slice(-16)])),
           voices: voices.map((v) => ({ ...v })),
           ears: yield* ears.status,
           voice: yield* voice.status,
           calls: yield* calls.status,
           ...(key === undefined ? {} : { key }),
           busy: yield* relay.busy,
-          needs: yield* needs.all,
+          needs: yield* waiting,
+          computers: yield* needs.computers,
+          morning: yield* morning.settings,
+          ...(newer === undefined ? {} : { update: newer }),
           t3: { ...(yield* t3.status), access: yield* t3.access },
           version: config.version,
           ...(next === undefined || next.until < (yield* Clock.currentTimeMillis) ? {} : { goOn: next.step })
@@ -60,7 +69,16 @@ const Handlers = HttpApiBuilder.group(Api, "relay", Effect.fn(function*(handlers
     change: ({ params, payload }) => relay.change(params.id, payload).pipe(Effect.mapError(refuse)),
     remove: ({ params }) => relay.remove(params.id).pipe(Effect.mapError(refuse)),
     stop: ({ params }) => relay.stop(params.id).pipe(Effect.mapError(refuse)),
-    answer: ({ payload }) => needs.answer(payload.id, payload.answer).pipe(Effect.mapError(refuse)),
+    answer: Effect.fn(function*({ payload }) {
+      const about = (yield* needs.all).find(({ id }) => id === payload.id)?.title
+      yield* needs.answer(payload.id, payload.answer).pipe(Effect.mapError(refuse))
+      yield* journal.note("thread", "You answered a thread", about === undefined ? {} : { about })
+    }),
+    journal: () => journal.all,
+    trouble: ({ payload }) => journal.note("problem", payload.text),
+    update: () => Effect.andThen(journal.note("relay", "You started an update"), update.install).pipe(Effect.mapError(refuse)),
+    morning: ({ payload }) => morning.change(payload).pipe(Effect.mapError(refuse)),
+    brief: () => morning.now.pipe(Effect.mapError(refuse)),
     connect: Effect.fn(function*({ payload: { access, inBrowser }, request }) {
       if (access !== undefined && (yield* t3.status).state === "ready" && (yield* t3.allow(access).pipe(Effect.mapError(refuse)))) return {}
       if (inBrowser === true) return { browser: true }
@@ -147,9 +165,10 @@ const Back = HttpRouter.use(Effect.fnUntraced(function*(router) {
 const Preview = HttpRouter.use(Effect.fnUntraced(function*(router) {
   const voice = yield* Voice
   const needs = yield* Needs
+  const morning = yield* Mornings
   yield* router.add("GET", "/api/preview", Effect.gen(function*() {
     const query = yield* HttpRouter.schemaParams(Schema.Struct({ voice: Schema.String, speed: Schema.NumberFromString, need: Schema.optional(Schema.String) }))
-    const need = (yield* needs.all).find((n) => n.id === query.need)
+    const need = [...(yield* needs.all), yield* morning.brief].find((n) => n !== undefined && n.id === query.need)
     const wav = yield* voice.say(need === undefined ? "Hi, this is how I sound." : aloud(need), pickVoice(query.voice), pickSpeed(query.speed))
     return HttpServerResponse.uint8Array(wav, { contentType: "audio/wav" })
   }))

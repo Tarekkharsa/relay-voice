@@ -63,8 +63,9 @@ test("threads that wait are found on every computer, and an answer goes to the r
     Effect.gen(function*() {
       yield* store.modify((s) => [undefined, { ...s, contacts: s.contacts.map((c) => ({ ...c, desk: { threadId: "desk", link: "", heard: "", about: "" } })) }])
       const all = yield* until(needs.all, (all) => all.length === 3 && all.some((n) => n.threadId === "far"))
-      assert.deepEqual(all.map((n) => [n.kind, n.threadId, n.computer, n.locked]).sort(), [["approval", "deploy", undefined, false], ["question", "far", "Laptop", true], ["question", "login", undefined, false]])
+      assert.deepEqual(all.map((n) => [n.kind, n.threadId, n.computer, n.locked]).sort(), [["approval", "deploy", "this computer", false], ["question", "far", "Laptop", true], ["question", "login", "this computer", false]])
       assert.equal(all.at(-1)!.kind, "approval")
+      assert.deepEqual(yield* needs.computers, [{ name: "Laptop", access: "auto", awake: true }, { name: "Old", access: "auto", awake: false }])
       const login = all.find((n) => n.threadId === "login")!
       assert.deepEqual([login.text, login.address, login.questions[0]!.options.map((o) => o.value)], ["Which database?", "t3code://threads/env/login", ["pg", "SQLite"]])
       yield* needs.answer(login.id, "pg")

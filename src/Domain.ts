@@ -42,8 +42,8 @@ export const Message = Schema.Struct({
   from: Schema.Literals(["you", "bot"]),
   text: Schema.String,
   at: Schema.String,
-  /** `work` is a written result from the bot's desk. Everything else was said or typed. */
-  kind: Schema.optionalKey(Schema.Literal("work"))
+  /** `work` is a written result from the bot's desk, and `brief` is the morning brief. Everything else was said or typed. */
+  kind: Schema.optionalKey(Schema.Literals(["work", "brief"]))
 })
 export type Message = typeof Message.Type
 
@@ -68,10 +68,10 @@ export const Question = Schema.Struct({
 })
 export type Question = typeof Question.Type
 
-/** A thread in T3 Code that the user should know about. */
+/** A thread in T3 Code that the user should know about, or the morning brief. */
 export const Need = Schema.Struct({
   id: Schema.String,
-  kind: Schema.Literals(["question", "approval", "failed", "done"]),
+  kind: Schema.Literals(["question", "approval", "failed", "done", "brief"]),
   title: Schema.String,
   /** One or two sentences: the question, or how it ended. */
   text: Schema.String,
@@ -80,6 +80,7 @@ export const Need = Schema.Struct({
   requestId: Schema.optionalKey(Schema.String),
   /** Another computer that is linked in T3 Code. Missing for this one. */
   environmentId: Schema.optionalKey(Schema.String),
+  /** Its name. "this computer" only when there are others too. */
   computer: Schema.optionalKey(Schema.String),
   /** Opens the thread in T3 Code's app. */
   address: Schema.optionalKey(Schema.String),
@@ -89,11 +90,41 @@ export const Need = Schema.Struct({
 })
 export type Need = typeof Need.Type
 
+/** Another computer the user linked in T3 Code, and what the bots may do there. */
+export const Computer = Schema.Struct({ name: Schema.String, access: Schema.String, awake: Schema.Boolean })
+export type Computer = typeof Computer.Type
+
+/** One line of the activity log. */
+export const Entry = Schema.Struct({
+  at: Schema.String,
+  kind: Schema.Literals(["call", "work", "thread", "relay", "problem"]),
+  text: Schema.String,
+  about: Schema.optionalKey(Schema.String),
+  seconds: Schema.optionalKey(Schema.Number)
+})
+export type Entry = typeof Entry.Type
+
+/** A Relay that can be installed. */
+export const Newer = Schema.Struct({ version: Schema.String, state: Schema.Literals(["ready", "installing", "failed"]) })
+export type Newer = typeof Newer.Type
+
+/** Atlas says every morning what needs the user. */
+export const Morning = Schema.Struct({
+  on: Schema.Boolean,
+  /** The user's own clock, as "09:00". */
+  at: Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/)),
+  weekends: Schema.Boolean,
+  /** The last day it was made, as "2026-12-22". */
+  last: Schema.optionalKey(Schema.String)
+})
+export type Morning = typeof Morning.Type
+
 export const Saved = Schema.Struct({
   contacts: Schema.Array(Contact),
   messages: Schema.Array(Message),
   /** How the user pays for live voice. Without it, voice stays on this computer. */
-  live: Schema.optionalKey(LiveWay)
+  live: Schema.optionalKey(LiveWay),
+  morning: Schema.optionalKey(Morning)
 })
 export type Saved = typeof Saved.Type
 
@@ -104,6 +135,8 @@ export const TurnEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("created"), contact: Contact }),
   /** Show this thread in T3 Code. */
   Schema.Struct({ type: Schema.Literal("open"), address: Schema.String }),
+  /** Put this in the user's clipboard. */
+  Schema.Struct({ type: Schema.Literal("copy"), text: Schema.String }),
   Schema.Struct({ type: Schema.Literal("transfer"), contactId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("fault"), text: Schema.String })
 ])
@@ -121,6 +154,8 @@ export const CallEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("created"), contact: Contact }),
   /** Show this thread in T3 Code. */
   Schema.Struct({ type: Schema.Literal("open"), address: Schema.String }),
+  /** Put this in the user's clipboard. */
+  Schema.Struct({ type: Schema.Literal("copy"), text: Schema.String }),
   /** The user asked for somebody else. The browser places that call. */
   Schema.Struct({ type: Schema.Literal("transfer"), contactId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("fault"), text: Schema.String }),

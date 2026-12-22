@@ -45,6 +45,7 @@ start() {
     exit 1
   fi
   # Relay starts codex, t3 and tailscale, so the service needs the PATH of this terminal.
+  case ":$PATH:" in *":$home/tools:"*) ;; *) PATH="$PATH:$home/tools" ;; esac
   if $mac; then
     stop
     xml() { printf %s "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
@@ -56,7 +57,7 @@ start() {
 <key>Label</key><string>$label</string>
 <key>ProgramArguments</key><array><string>$(xml "$home/tools/node")</string><string>--env-file-if-exists=$(xml "$settings")</string><string>src/main.ts</string></array>
 <key>WorkingDirectory</key><string>$(xml "$home/app")</string>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$PATH:$home/tools")</string></dict>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>$(xml "$PATH")</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>StandardOutPath</key><string>$(xml "$log")</string>
@@ -80,7 +81,7 @@ PLIST
 Description=Relay, a call button for T3 Code
 [Service]
 WorkingDirectory=$(quoted "$home/app")
-Environment="PATH=$(quoted "$PATH:$home/tools")"
+Environment="PATH=$(quoted "$PATH")"
 ExecStart="$(quoted "$home/tools/node")" "--env-file-if-exists=$(quoted "$settings")" src/main.ts
 StandardOutput=append:$(quoted "$log")
 StandardError=append:$(quoted "$log")
@@ -94,7 +95,7 @@ UNIT
     systemctl --user restart relay
   else
     stop
-    (cd "$home/app" && PATH="$PATH:$home/tools" nohup "$home/tools/node" --env-file-if-exists="$settings" src/main.ts >>"$log" 2>&1 </dev/null & echo $! >"$pidfile")
+    (cd "$home/app" && nohup "$home/tools/node" --env-file-if-exists="$settings" src/main.ts >>"$log" 2>&1 </dev/null & echo $! >"$pidfile")
     echo "This computer has no systemd, so after a restart you need to run: relay start"
   fi
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -116,7 +117,7 @@ case ${1:-open} in
   app) shift; sh "$home/app/web/mac/install.sh" "$address" "$@" ;;
   update)
     # First all of it, so a download that stops halfway is an error and not half an update.
-    script=$(curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh) || { echo "The newest version could not be downloaded." >&2; exit 1; }
+    script=$(curl -fsSL "${RELAY_INSTALLER:-https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh}") || { echo "The newest version could not be downloaded." >&2; exit 1; }
     printf '%s\n' "$script" | sh ;;
   uninstall)
     # Hands back Relay's key for T3 Code before the file with the key goes.

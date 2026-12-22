@@ -1,7 +1,7 @@
 /** Everything another program can ask Relay to do. The OpenAPI file and the handlers both come from this. */
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
-import { Access, Contact, LiveWay, Message, Need } from "./Domain.ts"
+import { Access, Computer, Contact, Entry, LiveWay, Message, Morning, Need, Newer } from "./Domain.ts"
 import { Status } from "./Status.ts"
 
 export class Refused extends Schema.TaggedError<Refused>()("Refused", { message: Schema.String }) {}
@@ -12,14 +12,17 @@ export const GoOn = Schema.Struct({ to: Schema.Literals(["t3", "chatgpt", "opena
 
 export const Snapshot = Schema.Struct({
   contacts: Schema.Array(Contact),
-  /** The newest message of each bot, by contact id. The whole story is in the bot's T3 Code thread. */
-  latest: Schema.Record(Schema.String, Message),
-  /** The newest written result of each bot, by contact id. */
-  results: Schema.Record(Schema.String, Message),
+  /** The last words with each bot, by contact id, the newest last. The whole story is in the bot's T3 Code thread. */
+  talk: Schema.Record(Schema.String, Schema.Array(Message)),
   /** What each busy bot is doing right now, by contact id. */
   busy: Schema.Record(Schema.String, Schema.String),
   /** The user's threads that have a question, need an approval, failed or are done. The most urgent comes first. */
   needs: Schema.Array(Need),
+  /** The user's other computers that the bots can reach. */
+  computers: Schema.Array(Computer),
+  morning: Morning,
+  /** A newer Relay, or how its installation goes. */
+  update: Schema.optionalKey(Newer),
   voices: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
   /** Live calls, hold to talk (ears and voice), and the place where the bots work. */
   calls: Schema.Struct({ ...Status.fields, way: Schema.optionalKey(LiveWay) }),
@@ -49,6 +52,15 @@ export class Api extends HttpApi.make("relay").add(
     /** Stop what a bot is working on, and its helpers. */
     HttpApiEndpoint.post("stop", "/api/contacts/:id/stop", { params: id, error: refused }),
     /** Answer the question of a thread that waits: an option's `value`, or other words. */
+    /** The activity log, oldest first. */
+    HttpApiEndpoint.get("journal", "/api/journal", { success: Schema.Array(Entry) }),
+    /** A page tells what went wrong in it, such as a microphone that is not allowed. */
+    HttpApiEndpoint.post("trouble", "/api/journal", { payload: Schema.Struct({ text: Schema.NonEmptyString }) }),
+    /** Install the newest Relay. It starts again by itself, and open pages load the new one. */
+    HttpApiEndpoint.post("update", "/api/update", { error: refused }),
+    HttpApiEndpoint.patch("morning", "/api/morning", { payload: Schema.Struct({ on: Schema.optionalKey(Schema.Boolean), at: Schema.optionalKey(Morning.fields.at), weekends: Schema.optionalKey(Schema.Boolean) }), error: refused }),
+    /** Make a morning brief right now. */
+    HttpApiEndpoint.post("brief", "/api/morning", { error: refused }),
     HttpApiEndpoint.post("answer", "/api/needs", { payload: Schema.Struct({ id: Schema.String, answer: Schema.NonEmptyString }), error: refused }),
     /**
      * Relay's own sign-in to T3 Code: its page, where the user decides, and a code to paste there. With `access`, this

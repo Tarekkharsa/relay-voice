@@ -14,7 +14,7 @@ process.env.RELAY_HOME = join(dir, "Relay")
 process.env.RELAY_T3 = join(import.meta.dirname, "fake-t3.mjs")
 const Store = await import("../src/Store.ts")
 const { T3, T3Error } = await import("../src/T3.ts")
-const { Team, layer, pickModel } = await import("../src/Team.ts")
+const { Team, layer, pickModel, stepOf } = await import("../src/Team.ts")
 
 const able = (providerInstanceId: string, models: ReadonlyArray<string>, canRunChildTask = true, driverKind = providerInstanceId) => ({ providerInstanceId, driverKind, canRunChildTask, models: models.map((id) => ({ id })) })
 
@@ -166,4 +166,15 @@ test("a bot works with whatever the user has in T3 Code", () => {
   assert.equal(pick(able("claudeAgent", ["claude-6"])), "claudeAgent claude-6")
   assert.equal(pick(able("opencode", ["big-pickle"])), "opencode big-pickle")
   assert.equal(pick(able("codex", [], false)), "")
+})
+
+test("the user reads what a bot is doing, with the name of the app", () => {
+  const tool = (toolName: string, input: object = {}) => stepOf({ type: "dynamic_tool", text: JSON.stringify({ toolName, input }) })
+  assert.equal(stepOf({ type: "web_search" }), "Searching the web")
+  assert.equal(tool("mcp__t3-code__t3_thread_wait"), "Waiting for a thread")
+  assert.equal(tool("mcp__t3-code__t3_thread_send", { message: "Ask in Slack" }), "Writing to a thread")
+  assert.equal(tool("mcp__claude_ai_Slack__slack_search_public"), "Searching Slack")
+  assert.equal(tool("mcp__executor__call", { path: "google.calendar.events.create" }), "Working in Calendar")
+  assert.equal(tool("mcp__weather__now", { city: "Drive" }), "Using a tool")
+  assert.equal(stepOf({ type: "reasoning" }), undefined)
 })

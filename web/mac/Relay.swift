@@ -5,6 +5,7 @@ import AppKit
 import Carbon.HIToolbox
 import MediaPlayer
 import ServiceManagement
+import UserNotifications
 import WebKit
 
 let address = URL(string: Bundle.main.object(forInfoDictionaryKey: "RelayAddress") as? String ?? "") ?? URL(string: "http://localhost:4820")!
@@ -18,7 +19,7 @@ final class Page: WKWebView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
   private let size = NSSize(width: 184, height: 44)
   private var pill: Pill!
   private var page: Page!
@@ -29,10 +30,14 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
   private var grip: (mouse: NSPoint, corner: NSPoint)?
   /** Where the top of the pill belongs. Near the bottom of the screen an open panel pushes it up for a while. */
   private var top: CGFloat = 0
+  /** The user can make everything bigger or smaller. The page counts in its own size. */
+  private var zoom: CGFloat = 1
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     makePill()
     makeMenu()
+    makeEditMenu()
+    UNUserNotificationCenter.current().delegate = self
     listenForShortcut()
     takePlayButtons()
     page.load(URLRequest(url: address))
@@ -49,6 +54,7 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
   private func makePill() {
     let settings = WKWebViewConfiguration()
     settings.mediaTypesRequiringUserActionForPlayback = []
+    settings.preferences.inactiveSchedulingPolicy = .none // A hidden pill still notices threads that wait.
     settings.userContentController.add(self, name: "relay")
     page = Page(frame: NSRect(origin: .zero, size: size), configuration: settings)
     page.uiDelegate = self
@@ -101,7 +107,7 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
 
   /** The top left corner of the closed pill, because it grows downwards. */
   private func saveCorner() {
-    let left = onTheRight(pill.frame) ? pill.frame.maxX - size.width : pill.frame.minX
+    let left = onTheRight(pill.frame) ? pill.frame.maxX - (size.width * zoom).rounded() : pill.frame.minX
     UserDefaults.standard.set([Double(left), Double(pill.frame.maxY)], forKey: "corner")
   }
 
@@ -119,7 +125,7 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
   /** A screen came or went. The pill must never stay where nobody can see it. */
   @objc private func screensChanged() {
     let corner = savedCorner()
-    let open = pill.frame.size
+    let open = NSSize(width: pill.frame.width / zoom, height: pill.frame.height / zoom)
     top = corner.y + size.height
     pill.setFrame(NSRect(origin: corner, size: size), display: false)
     grow(to: open)
@@ -127,7 +133,7 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
 
   private func grow(to wanted: NSSize) {
     let old = pill.frame
-    let wide = min(max(wanted.width, size.width), 400), tall = min(max(wanted.height, size.height), 600)
+    let wide = min(max(wanted.width, size.width) * zoom, 560).rounded(), tall = min(max(wanted.height, size.height) * zoom, 760).rounded()
     var frame = NSRect(x: onTheRight(old) ? old.maxX - wide : old.minX, y: top - tall, width: wide, height: tall)
     if let room = pill.screen?.visibleFrame, frame.minY < room.minY { frame.origin.y = room.minY }
     pill.setFrame(frame, display: true)
@@ -156,6 +162,45 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     menu.addItem(.separator())
     menu.addItem(NSMenuItem(title: "Quit Relay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     icon.menu = menu
+  }
+
+  /** Never on the screen, but without it Command-C and Command-V do nothing in the text box. */
+  private func makeEditMenu() {
+    let edit = NSMenu(title: "Edit"), item = NSMenuItem(), main = NSMenu()
+    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    item.submenu = edit
+    main.addItem(item)
+    NSApplication.shared.mainMenu = main
+  }
+
+  // --------------------------------------------------------------------------------- notifications
+
+  /** macOS asks the user once, the first time there is something to say. */
+  private func notify(_ id: String, _ title: String, _ text: String) {
+    let center = UNUserNotificationCenter.current(), content = UNMutableNotificationContent()
+    content.title = title
+    content.body = text
+    center.requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+      if allowed { center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
+    }
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+    done([.banner, .list])
+  }
+
+  /** A click shows the card it was about. */
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+    let id = response.notification.request.identifier
+    DispatchQueue.main.async { [weak self] in
+      self?.show()
+      self?.page.callAsyncJavaScript("window.relayShow?.(id)", arguments: ["id": id], in: nil, in: .page)
+      done()
+    }
   }
 
   func menuWillOpen(_ menu: NSMenu) {
@@ -199,6 +244,10 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.frameInfo.isMainFrame, isRelay(message.frameInfo.securityOrigin), let said = message.body as? [String: Any] else { return }
+    if let wanted = said["zoom"] as? Double, wanted >= 0.8, wanted <= 1.5, CGFloat(wanted) != zoom {
+      zoom = CGFloat(wanted)
+      page.pageZoom = zoom
+    }
     if let width = said["width"] as? Double, let height = said["height"] as? Double { grow(to: NSSize(width: width, height: height)) }
     if said["drag"] != nil { grip = (NSEvent.mouseLocation, pill.frame.origin) }
     if said["hide"] != nil { pill.orderOut(nil) }
@@ -206,7 +255,14 @@ final class RelayApp: NSObject, NSApplicationDelegate, NSMenuDelegate, WKUIDeleg
     // How many threads wait for the user, so a hidden pill still tells.
     if let waiting = said["waiting"] as? Int { icon.button?.title = waiting > 0 ? " \(waiting)" : "" }
     if let call = said["call"] as? Bool { holdPlayButtons(call) }
-    // Only a thread in T3 Code. A page must not open anything else on this Mac.
+    if let text = said["copy"] as? String {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+    }
+    if let news = said["notify"] as? [String: String], let id = news["id"], let title = news["title"] { notify(id, title, news["text"] ?? "") }
+    // A web page that a bot named, in the user's own browser. Never a file or another app.
+    if let link = (said["link"] as? String).flatMap({ URL(string: $0) }), ["https", "http"].contains(link.scheme) { NSWorkspace.shared.open(link) }
+    // Only a thread in T3 Code.
     if let thread = (said["open"] as? String).flatMap({ URL(string: $0) }), thread.scheme == "t3code", thread.host == "threads", thread.query == nil {
       NSWorkspace.shared.open(thread)
     }

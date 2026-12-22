@@ -95,6 +95,7 @@ try {
     // The same page can connect again, with a new code.
     page.on("dialog", (dialog) => dialog.accept())
     if (!(await page.isVisible("text=Disconnect T3 Code"))) await page.click("#gear")
+    await page.click("summary:has-text('T3 Code')")
     await page.click("text=Disconnect T3 Code")
     await page.click("#setup >> text=Connect")
     await page.waitForSelector("#setup b")
@@ -119,6 +120,7 @@ try {
     await approve(tab, "auto")
     await pill.click("#who")
     await pill.click("#gear")
+    await pill.click("summary:has-text('T3 Code')")
     await pill.waitForSelector("text=Disconnect T3 Code")
     await tab.close()
     const again = await goOn(() => pill.selectOption("label:has-text('Access') select", "full-access"))

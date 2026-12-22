@@ -5,8 +5,8 @@
 <img src="docs/widget.png" alt="Relay during a call" width="204">
 
 Say "open a thread that fixes the login bug". Relay asks what it needs to know, starts the thread in the right project,
-opens it on your screen and tells you when it is done. Relay holds only the call. Typing, results, models and approvals
-stay in T3 Code.
+opens it on your screen and tells you when it is done. You can also type to it. The work itself, the models and the
+approvals stay in T3 Code.
 
 - **Free voice by default.** It runs on your own computer. No account, and your voice never leaves it.
 - **It tells you who needs you.** When a thread has a question, you press once and answer by voice. See [Needs you](#needs-you).
@@ -29,8 +29,8 @@ You need:
 curl -fsSL https://raw.githubusercontent.com/Tarekkharsa/relay-voice/main/install.sh | sh
 ```
 
-Run this once, on the computer where T3 Code does the work. Your other computers and your phone
-[connect to that one](#more-places-to-use-it). Relay opens when it is ready. From then on it runs in the background and
+Run this once, on the computer you use. It works with every computer that you
+[linked in T3 Code](#more-places-to-use-it). Relay opens when it is ready. From then on it runs in the background and
 starts with your computer, so there is no terminal to keep open. (Without systemd, as in some WSL setups, run
 `relay start` after a restart.) On a Mac with Apple's build tools you also get the
 [small app](#more-places-to-use-it).
@@ -48,7 +48,7 @@ Relay uses your Node when it is 24 or newer, and gets its own when it is not. Ev
 | Command | What it does |
 |---|---|
 | `relay` | Open Relay |
-| `relay update` | Get the newest version |
+| `relay update` | Get the newest version. The **Update** button in Relay does the same. |
 | `relay stop`, `relay start` | Turn it off and on |
 | `relay log` | Show what went wrong |
 | `relay uninstall` | Remove Relay, its settings and its keys |
@@ -120,14 +120,40 @@ Stop Relay's access any time in the settings, or in T3 Code under Settings → S
 |---|---|
 | Face or name | Opens the panel, and closes it again |
 | Bots, in the panel | Choose another bot |
-| Chat bubble, in the panel | What was just said, and the last result with a **Copy** button |
-| Settings, in the panel | The way to talk, voice, speed, [access](#access), and disconnect T3 Code |
+| Chat bubble, in the panel | What was said, and a box to write instead of talk |
+| Settings, in the panel | [Everything you can change](#make-it-yours) |
 | Microphone | Hold it to talk. In a live call: mute. |
 | Green or red phone | Call or hang up, with ChatGPT or an API key |
 
 You can also say "stop that", "call Kit" or "close this call", and tell Atlas or Kit "make me a bot that …". If you leave while a
 bot works, its answer waits behind the chat bubble. In Chrome and Edge the widget floats above your other windows during a
 call.
+
+While a bot talks, its words show under the widget, with the details below them. There you can:
+
+- **Copy** a whole reply, or only one list or piece of code. When you ask a bot for text to paste, it is on your clipboard already.
+- **Pin** a reply, so it stays at the top after the call.
+- **Open** a thread in T3 Code: its name is a link.
+- See what the bot does now, such as "Searching Slack", and press **Stop**.
+
+## Make it yours
+
+| In the settings | What you choose |
+|---|---|
+| Free, ChatGPT, API key | [How you talk](#three-ways-to-talk) |
+| Voice, Speed | For each bot |
+| T3 Code | [What your bots may do](#access), here and on each linked computer |
+| Morning brief | Off, or a time. Atlas then looks at your threads, and at your mail, chat and calendar when it can reach them. A card shows what matters, to read or to hear. It uses your Claude or ChatGPT plan once a day. |
+| Look and notices | The size, if replies show by themselves, and which notices you get |
+| Activity | What happened, how long it took and what failed |
+
+The **activity** log helps when something goes wrong. It stays on your computer and never holds the words you say. **Copy a
+report** leaves out the names of your threads, so you can put it in an
+[issue](https://github.com/Tarekkharsa/relay-voice/issues). Or ask Atlas: "What went wrong in Relay today?"
+
+A bot also remembers what you tell it, for example "always answer in German". Kit makes new bots and changes the ones you
+made. Settings for the program itself go in
+`~/.relay/settings.env`, such as `RELAY_UPDATES=off`, which stops the look for a new version every four hours.
 
 ## Needs you
 
@@ -141,14 +167,17 @@ Relay watches all your threads in T3 Code, also on linked computers. When one ne
 | is done, after a minute or more of work | Hear the result, or open it |
 
 Press × to put a card aside. During a live call, the bot tells you about new questions. You can also just ask "What needs me?".
-On the Mac, the number in the menu bar shows how many threads wait. To answer a thread that has full access, Relay needs
+The Mac app also sends a notification for each new card, and the number in the menu bar shows how many threads wait. To answer a thread that has full access, Relay needs
 [full access](#access) too.
 
 ## Access
 
 With "Auto", your bots cannot write to threads that have full access, and cannot link computers. To change
-it, open the settings and choose **Access → Full access**. T3 Code asks you once: paste the code, choose **Full access**
+it, open the settings and choose **T3 Code → Access → Full access**. T3 Code asks you once: paste the code, choose **Full access**
 there and approve. After that you can switch back and forth in the settings. A change counts from your next request.
+
+A linked computer has an access of its own, and T3 Code uses the lower of the two. So for threads there, link it with **Full
+access** too. The settings show each computer and what is missing.
 
 Full access means that a bot can write to and stop every thread and run any command without asking. Bots also read web
 pages, and a bad page can try to trick them. Choose it only if you accept that.
@@ -194,6 +223,9 @@ about. To keep the call inside T3 Code, use its desktop app and choose Settings 
 | `Relay.ts` | The core: bots and calls. It knows no vendor. |
 | `Team.ts`, `T3.ts` | T3 Code, with one lasting thread for each bot |
 | `Needs.ts` | The threads in T3 Code that wait for you |
+| `Mornings.ts` | The morning brief |
+| `Update.ts` | The look for a newer Relay, and the Update button |
+| `Journal.ts` | The activity log |
 | `Ears.ts` | Hex, speech to text |
 | `Voice.ts` | Kokoro, text to speech |
 | `Calls.ts` | Live calls, with one file for each way: `ChatGptVoice.ts` and `OpenAiVoice.ts` |

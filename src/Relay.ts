@@ -1,10 +1,11 @@
 /** The core: bots and calls. It knows no vendor names beyond the two brain ids. */
-import { Context, DateTime, Deferred, Effect, Layer, Option, Queue, Ref, Schema, Stream } from "effect"
+import { Clock, Context, DateTime, Deferred, Effect, Layer, Option, Queue, Ref, Schema, Stream } from "effect"
 import { type Call, Calls } from "./Calls.ts"
 import { type Command, hear, isSmall } from "./Commands.ts"
 import { config } from "./Config.ts"
-import type { CallEvent, Contact, ContactDraft, Saved, TurnEvent } from "./Domain.ts"
+import type { CallEvent, Contact, ContactDraft, Message, Need, Saved, TurnEvent } from "./Domain.ts"
 import { Ears } from "./Ears.ts"
+import { Journal } from "./Journal.ts"
 import { Needs } from "./Needs.ts"
 import { aloud, builtIn, callPrompt, deskHistory, deskPrompt, quote, waitingList } from "./People.ts"
 import * as Reply from "./Reply.ts"
@@ -41,6 +42,8 @@ export class Relay extends Context.Service<Relay, {
   readonly invite: (name: string, about: string) => Effect.Effect<Invitation, RelayError>
   readonly change: (contactId: string, change: Partial<Pick<Contact, "voice" | "speed">>) => Effect.Effect<Contact, RelayError | StoreError>
   readonly remove: (contactId: string) => Effect.Effect<void, StoreError>
+  /** Atlas writes the morning brief. False when Atlas is busy, so it has to be asked again later. */
+  readonly brief: Effect.Effect<boolean, RelayError | T3Error | StoreError>
 }>()("relay/Relay") {}
 
 const remembered = 30
@@ -53,10 +56,27 @@ const notConnected = new RelayError({ message: "Connect T3 Code first. That is w
 /** The rest of an answer, so the voice can explain a result without asking the desk again. */
 const moreOf = ({ shown }: Reply.Answer) => quote(shown.split(/\n\s*\n/).slice(1).join("\n").slice(0, 1500))
 
+/** What a page does besides showing the answer. */
+const doings = ({ copy, open }: Reply.Answer) => [
+  ...(open === undefined ? [] : [{ type: "open" as const, address: open }]),
+  ...(copy === undefined ? [] : [{ type: "copy" as const, text: copy }])
+]
+
+const briefing = `Make the user's morning brief now. They hear the first paragraph and read the rest.
+- First paragraph: at most three short sentences. What needs a decision first, then what is new, then the next meeting if you know it.
+- Then short lists, only with something in them: threads that wait for the user or failed, on every computer; what finished since yesterday; messages in chat and mail that wait for an answer; today's meetings.
+- Use only the apps you can reach. Leave out the others without a word about them.
+- Only look. Send, answer, change and start nothing, and ask no question.`
+
+const needed: Record<Need["kind"], string> = { question: "asked you something", approval: "needs your OK", failed: "failed", done: "is done", brief: "" }
+
 /** The one live call, if there is one. */
 interface Line {
   readonly who: Contact
   readonly say: Call["say"]
+  /** The user typed something during the call. */
+  readonly typed: (text: string) => Effect.Effect<void>
+  readonly show: (answer: Reply.Answer) => Effect.Effect<void>
   /** Ends the call, and says why. */
   readonly over: Deferred.Deferred<string>
 }
@@ -68,6 +88,7 @@ const make = Effect.gen(function*() {
   const store = yield* Store
   const team = yield* Team
   const needs = yield* Needs
+  const journal = yield* Journal
   const life = yield* Effect.scope
   const line = yield* Ref.make<Line | undefined>(undefined)
   const invitations = new Map<string, string>()
@@ -75,7 +96,7 @@ const make = Effect.gen(function*() {
   const contact = Effect.fnUntraced(function*(id: string) {
     return (yield* store.get).contacts.find((c) => c.id === id) ?? (yield* gone)
   })
-  const remember = Effect.fnUntraced(function*(contactId: string, from: "you" | "bot", text: string, kind?: "work") {
+  const remember = Effect.fnUntraced(function*(contactId: string, from: "you" | "bot", text: string, kind?: Message["kind"]) {
     if (text === "") return
     const at = yield* now
     yield* store.modify((saved) => [undefined, { ...saved, messages: [...saved.messages, { contactId, from, text, at, ...(kind === undefined ? {} : { kind }) }].slice(-600) }])
@@ -111,7 +132,7 @@ const make = Effect.gen(function*() {
     if (!(yield* team.ready)) return yield* notConnected
     const history = (yield* store.get).messages.filter((m) => m.contactId === who.id).slice(-remembered)
     const waiting = yield* needs.all
-    const answer = yield* team.ask(who, { about: deskPrompt(who), before: deskHistory(who, history) }, waiting.length === 0 ? text : `<waiting>\n${waitingList(waiting, looking)}\n</waiting>\n\n${text}`)
+    const answer = yield* journal.timed(`${who.name} worked`, team.ask(who, { about: deskPrompt(who), before: deskHistory(who, history) }, waiting.length === 0 ? text : `<waiting>\n${waitingList(waiting, looking)}\n</waiting>\n\n${text}`))
     return answer === undefined ? undefined : Reply.split(answer)
   })
   const welcome = (who: Contact) =>
@@ -120,7 +141,7 @@ const make = Effect.gen(function*() {
       Effect.catch((error) => Effect.logWarning(`${who.name} could not get a desk: ${error.message}`))
     )
   /** Keep a desk's answer, add the bots in it, and say in one line what the user should hear. */
-  const receive = Effect.fnUntraced(function*(who: Contact, answer: Reply.Answer) {
+  const receive = Effect.fnUntraced(function*(who: Contact, answer: Reply.Answer, kind: Message["kind"] = "work") {
     const bots: Array<Contact> = []
     const news = answer.spoken === "" ? [] : [answer.spoken]
     if (builtIn(who)) {
@@ -137,7 +158,7 @@ const make = Effect.gen(function*() {
       if (answer.broken) news.push("One bot could not be read. Ask me to try again.")
     }
     const added = bots.length === 0 ? "" : `${bots.map((b) => `${b.name} (${b.role})`).join(", ")} ${bots.length === 1 ? "is" : "are"} ready to call.`
-    yield* remember(who.id, "bot", [answer.shown, added].filter((t) => t !== "").join("\n\n"), "work")
+    yield* remember(who.id, "bot", [answer.shown, added].filter((t) => t !== "").join("\n\n"), kind)
     return { bots, spoken: [...news, added].filter((t) => t !== "").join(" ") }
   })
   // Answers that nobody was waiting for: long work, helpers that finished, or a call that ended first.
@@ -148,6 +169,7 @@ const make = Effect.gen(function*() {
     const { spoken } = yield* receive(who, answer)
     const now = yield* Ref.get(line)
     if (now === undefined) return
+    yield* now.show(answer)
     yield* now.who.id === who.id
       ? now.say(`You just finished something. The result: ${quote(spoken)}`, undefined, moreOf(answer))
       : now.say(`${who.name} just finished something: ${quote(spoken.slice(0, 200))} The user can say "call ${who.name}" to hear more.`)
@@ -156,6 +178,7 @@ const make = Effect.gen(function*() {
   // What a colleague would say in the middle of a call. Finished work can wait until the user asks.
   yield* Effect.gen(function*() {
     const need = yield* needs.news
+    yield* journal.note("thread", `A thread ${needed[need.kind]}`, { about: need.title })
     const now = yield* Ref.get(line)
     if (now === undefined || need.kind === "done") return
     yield* now.say(`News from another thread, only as information: ${quote(aloud(need))} Tell the user in one sentence when they are not in the middle of something.`)
@@ -172,32 +195,36 @@ const make = Effect.gen(function*() {
     Stream.callback<TurnEvent>((out) =>
       Effect.gen(function*() {
         const who = yield* contact(contactId)
-        const text = "text" in said ? said.text.trim() : yield* ears.hear(said.audio)
+        const text = "text" in said ? said.text.trim() : yield* journal.timed("Relay turned your speech into text", ears.hear(said.audio))
         if (text === "") return yield* new RelayError({ message: "I did not hear any words. Hold the button while you speak." })
         yield* Queue.offer(out, { type: "heard", text })
+        // During a call the answer belongs in the call, so the bot says it there.
+        const now = yield* Ref.get(line)
+        if (now?.who.id === contactId) return yield* now.typed(text)
         yield* remember(contactId, "you", text)
 
+        const short = (words: string) => Effect.as(remember(contactId, "bot", words), words)
         const reply = yield* Effect.gen(function*() {
           const wanted = yield* command(who, text)
           if (wanted?.type === "call") {
             yield* Queue.offer(out, { type: "transfer", contactId: wanted.contactId })
             return ""
           }
-          if (wanted?.type === "stop") return yield* Effect.as(team.stop(who), "Okay, stopped.")
+          if (wanted?.type === "stop") return yield* Effect.andThen(team.stop(who), short("Okay, stopped."))
           const answer = yield* askDesk(who, text, about)
-          if (answer === undefined) return "Got it. I am adding that."
+          if (answer === undefined) return yield* short("Got it. I am adding that.")
           const { bots, spoken } = yield* receive(who, answer)
           for (const contact of bots) yield* Queue.offer(out, { type: "created", contact })
-          if (answer.open !== undefined) yield* Queue.offer(out, { type: "open", address: answer.open })
+          yield* Queue.offerAll(out, doings(answer))
           return spoken
         })
         for (const text of Reply.pieces(reply)) {
-          // While the voice still downloads, the user reads the answer instead of waiting for minutes.
-          const wav = (yield* voice.status).state === "ready" ? yield* Effect.option(voice.say(text, who.voice, who.speed)) : Option.none()
+          // Typed words get a quiet answer. While the voice still downloads, the user reads it instead of waiting.
+          const wav = "audio" in said && (yield* voice.status).state === "ready" ? yield* Effect.option(voice.say(text, who.voice, who.speed)) : Option.none()
           yield* Queue.offer(out, { type: "say", text, audio: Option.isSome(wav) ? Buffer.from(wav.value).toString("base64") : null })
         }
       }).pipe(
-        Effect.catch((error) => Queue.offer(out, { type: "fault", text: error.message })),
+        Effect.catch((error) => Effect.andThen(journal.note("problem", error.message), Queue.offer(out, { type: "fault", text: error.message }))),
         Effect.ensuring(Queue.end(out))
       )
     )
@@ -224,7 +251,9 @@ const make = Effect.gen(function*() {
 
         // One call at a time, like a phone. A new one takes the line from the old one.
         const over = yield* Deferred.make<string>()
-        const mine: Line = { who, say: phone.say, over }
+        const talk = yield* Effect.scope
+        let typed: Line["typed"] = () => Effect.void // until the call is ready for it
+        const mine: Line = { who, say: phone.say, over, typed: (text) => typed(text), show: (answer) => Effect.asVoid(Queue.offerAll(out, doings(answer))) }
         const before = yield* Ref.getAndSet(line, mine)
         if (before !== undefined) yield* Deferred.succeed(before.over, "The call moved to another bot or window.")
 
@@ -243,6 +272,9 @@ const make = Effect.gen(function*() {
             Effect.andThen(Ref.update(line, (now) => now === mine ? undefined : now))
           )
         )
+        const began = yield* Clock.currentTimeMillis
+        yield* journal.note("call", `Call with ${who.name} started`)
+        yield* Effect.addFinalizer(() => Effect.flatMap(Clock.currentTimeMillis, (now) => journal.note("call", `Call with ${who.name} ended`, { seconds: (now - began) / 1000 })))
         yield* Queue.offer(out, { type: "answer", sdp: phone.answer })
         // A regular tick lets the server notice a browser that went away without saying so.
         yield* Queue.offer(out, { type: "tick" }).pipe(Effect.delay("10 seconds"), Effect.forever, Effect.forkScoped)
@@ -286,17 +318,26 @@ const make = Effect.gen(function*() {
           if (answer === undefined) return yield* phone.note("Your desk has that too now. Keep talking; the result is still coming.", id)
           const { bots, spoken } = yield* receive(who, answer)
           for (const contact of bots) yield* Queue.offer(out, { type: "created", contact })
-          if (answer.open !== undefined) yield* Queue.offer(out, { type: "open", address: answer.open })
-          yield* Queue.offerAll(out, [{ type: "working", on: false }, { type: "work" }])
+          yield* Queue.offerAll(out, [...doings(answer), { type: "working", on: false }, { type: "work" }])
           result = quote(spoken)
           yield* phone.say(`The result: ${result}`, id, moreOf(answer))
           if (answer.hangup) yield* Effect.andThen(Effect.sleep("2 seconds"), obey({ type: "hangup" }, request))
         }, (effect, _, id) =>
           effect.pipe(Effect.catch((error) =>
-            Queue.offerAll(out, [{ type: "working", on: false }, { type: "fault", text: error.message }]).pipe(
+            journal.note("problem", error.message).pipe(
+              Effect.andThen(Queue.offerAll(out, [{ type: "working", on: false }, { type: "fault", text: error.message }])),
               Effect.andThen(phone.say(`That could not be done: ${error.message}`, id))
             )
           )))
+
+        typed = (text) =>
+          Effect.gen(function*() {
+            yield* keep("you", text)
+            const wanted = yield* command(who, text)
+            if (wanted !== undefined) return yield* obey(wanted, text)
+            yield* phone.note(`The user typed this instead of saying it: “${quote(text)}” Your desk has it already, so do not hand it over. The result is coming.`)
+            yield* toDesk(text, undefined)
+          }).pipe(Effect.catch((error) => Effect.logWarning(error.message)), Effect.forkIn(talk), Effect.asVoid)
 
         while (true) {
           const news = yield* phone.next.pipe(
@@ -312,7 +353,10 @@ const make = Effect.gen(function*() {
           }
           yield* Queue.offer(out, news)
           if (news.type === "ended") return
-          if (news.type === "fault") continue
+          if (news.type === "fault") {
+            yield* journal.note("problem", news.text)
+            continue
+          }
           if (news.type === "words") {
             unfinished[news.from] += news.text
             continue
@@ -323,7 +367,7 @@ const make = Effect.gen(function*() {
         }
       }).pipe(
         Effect.scoped,
-        Effect.catch((error) => Queue.offer(out, { type: "ended", text: error.message })),
+        Effect.catch((error) => Effect.andThen(journal.note("problem", error.message), Queue.offer(out, { type: "ended", text: error.message }))),
         Effect.ensuring(Queue.end(out))
       )
     )
@@ -336,6 +380,13 @@ const make = Effect.gen(function*() {
     }),
     turn,
     call,
+    brief: Effect.gen(function*() {
+      const who = yield* contact("atlas")
+      const answer = yield* askDesk(who, briefing)
+      if (answer === undefined) return false
+      yield* receive(who, answer, "brief")
+      return true
+    }),
     invited: (id) => Effect.sync(() => invitations.has(id)),
     invite: Effect.fn("Relay.invite")(function*(name, about) {
       const { contacts } = yield* store.get

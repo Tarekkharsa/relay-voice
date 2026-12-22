@@ -27,3 +27,10 @@ test("a bot can open a thread in T3 Code, and nothing else", () => {
 test("a desk can end the call", () => {
   assert.deepEqual(Reply.split("Bye, talk soon!\n\n<hangup/>"), { shown: "Bye, talk soon!", spoken: "Bye, talk soon!", bots: [], broken: false, hangup: true })
 })
+
+test("text for the clipboard stays in the answer, and is never read aloud", () => {
+  const answer = Reply.split("Here is the mail.\n\n<copy>\nHi Sam,\n\nthe build is **green**.\n</copy>\n\n<copy>second</copy>")
+  assert.equal(answer.copy, "Hi Sam,\n\nthe build is **green**.")
+  assert.deepEqual([answer.spoken, answer.shown], ["Here is the mail.", "Here is the mail.\n\nHi Sam,\n\nthe build is **green**.\n\nsecond"])
+  assert.equal(Reply.split("Nothing. <copy> </copy>").copy, undefined)
+})

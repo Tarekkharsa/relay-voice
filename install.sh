@@ -6,7 +6,7 @@ set -eu
 
 main() {
   home="$HOME/.relay"
-  release=v0.5.0
+  release=v0.6.0
   source=${RELAY_SOURCE:-https://codeload.github.com/Tarekkharsa/relay-voice/tar.gz/refs/tags/$release}
   node=v24.24.0
   case "$(uname -s)-$(uname -m)" in
@@ -108,7 +108,7 @@ main() {
   # Without the first check, macOS opens a window that offers to install the build tools.
   if [ "$(uname -s)" = Darwin ] && xcode-select -p >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1 && [ "${CI:-}" = "" ]; then
     "$relay" app --if-changed || echo "The Mac app could not be built. The page in your browser does the same."
-  else
+  elif [ "${RELAY_QUIET:-}" = "" ]; then # The Update button has a page open already.
     "$relay" open
   fi
   command -v relay >/dev/null 2>&1 || relay_note=" (in $HOME/.local/bin)"

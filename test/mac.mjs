@@ -12,7 +12,7 @@ const web = join(import.meta.dirname, "..", "web"), looks = process.argv[2], hom
 mkdirSync(looks, { recursive: true })
 const state = {
   version: "1", contacts: [["atlas", "Atlas", "Chief of staff"], ["kit", "Kit", "Creates your bots"]].map(([id, name, role]) => ({ id, name, role, instructions: "", voice: "v", speed: 1.1, brain: "claude" })),
-  latest: {}, results: {}, needs: [], voices: [{ id: "v", label: "Heart · American woman" }], calls: { state: "off", text: "" }, busy: {},
+  talk: {}, computers: [], morning: { on: false, at: "09:00", weekends: false }, needs: [], voices: [{ id: "v", label: "Heart · American woman" }], calls: { state: "off", text: "" }, busy: {},
   ears: { state: "ready", text: "" }, voice: { state: "ready", text: "" }, t3: { state: "ready", text: "", access: "auto" }
 }
 const question = { id: "q", kind: "question", title: "Login fix", text: "Which database should the sessions go in?", threadId: "t", locked: false, at: "2026", address: "t3code://threads/a",

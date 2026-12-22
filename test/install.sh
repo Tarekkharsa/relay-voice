@@ -40,6 +40,27 @@ works
 grep mine ~/.relay/data/keep
 echo "::endgroup::"
 
+echo "::group::The Update button brings a newer version, and Relay comes back by itself"
+version() { curl -fs http://localhost:4820/api/state | "$HOME/.relay/tools/node" -p 'JSON.parse(require("fs").readFileSync(0)).version'; }
+offered() { curl -fs http://localhost:4820/api/state | grep '"version":"99.0.0"' >/dev/null; }
+mkdir "$work/new" && tar xzf "$work/relay.tar.gz" -C "$work/new"
+sed -i.old 's/^  "version": ".*"/  "version": "99.0.0"/' "$work/new/relay/package.json"
+tar czf "$work/new.tar.gz" -C "$work/new" relay
+mkdir "$work/site" && sed 's/^  release=v.*/  release=v99.0.0/' "$here/install.sh" > "$work/site/install.sh"
+python3 -m http.server 4890 --bind 127.0.0.1 --directory "$work/site" >"$work/site.log" 2>&1 & site=$!
+printf 'RELAY_INSTALLER=http://127.0.0.1:4890/install.sh\nRELAY_SOURCE=file://%s\n' "$work/new.tar.gz" > ~/.relay/settings.env
+$relay start
+for _ in $(seq 20); do offered && break; sleep 1; done
+offered
+test "$(version)" != 99.0.0
+curl -fs -X POST -H "x-relay: 1" http://localhost:4820/api/update >/dev/null
+for _ in $(seq 90); do [ "$(version 2>/dev/null)" = 99.0.0 ] && break; sleep 1; done
+test "$(version)" = 99.0.0 || { cat ~/.relay/data/update.log; $relay log; exit 1; }
+grep mine ~/.relay/data/keep
+kill $site
+rm ~/.relay/settings.env
+echo "::endgroup::"
+
 echo "::group::Another user of this computer gets nothing"
 test "$(sudo -u nobody curl -s -o /dev/null -w '%{http_code}' http://localhost:4820/api/state)" = 403
 works
