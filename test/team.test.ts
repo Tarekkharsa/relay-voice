@@ -119,7 +119,7 @@ test("a bot moves to a new desk when the user changes its tools", async () => {
   const fake = fakeT3()
   await run(fake, (team, store) => Effect.gen(function*() {
     const kit = Effect.map(store.get, ({ contacts }) => contacts.find((c) => c.id === "kit")!)
-    yield* store.modify((saved) => [undefined, { ...saved, tools: 0, contacts: saved.contacts.map(({ desk: _, ...c }) => c) }])
+    yield* store.modify((saved) => [undefined, { ...saved, contacts: saved.contacts.map(({ desk: _, ...c }) => c) }])
     const ask = Effect.fnUntraced(function*(thread: string) {
       const asked = yield* Effect.forkChild(team.ask(yield* kit, brief, "Hi"))
       yield* Effect.sleep("40 millis")

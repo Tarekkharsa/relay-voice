@@ -1,6 +1,6 @@
 {
   "name": "relay",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "A small call button for T3 Code. Talk to a bot, and it does the work there.",
   "license": "MIT",
   "private": true,

@@ -37,6 +37,8 @@ export const config = {
   modelsDir: join(root, "vendor", "models"),
   screen: {
     version: screenVersion,
+    /** Add one when ScreenGate.ts changes, so that bots do not go on with the old one in their lasting threads. */
+    gate: 1,
     /** Next to what Relay remembers, so an update keeps it and `relay uninstall` takes it away. */
     folder: join(dirname(savedFile), "extras", "agent-desktop"),
     file: screenFile === undefined ? undefined : {

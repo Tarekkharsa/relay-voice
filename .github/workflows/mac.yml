@@ -33,7 +33,7 @@ jobs:
       - name: Hex starts
         run: node test/hex.mjs
       - name: The screen tool installs and answers
-        run: node test/screen.mjs
+        run: node test/screen.mjs apps
       - name: The Mac app builds
         run: xcrun swiftc -O -swift-version 5 web/mac/Relay.swift -o /tmp/Relay
       - name: The Mac app opens, grows and moves

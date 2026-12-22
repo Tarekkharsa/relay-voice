@@ -4,7 +4,7 @@
  * T3 Code starts it for the bots: node ScreenGate.ts look|act <folder of agent-desktop>
  */
 import { execFile, spawn } from "node:child_process"
-import { writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 
@@ -58,9 +58,14 @@ export const toBot = (level: Level, line: string): string | undefined => {
 }
 
 if (import.meta.main) {
-  const [level, folder] = process.argv.slice(2)
-  if ((level !== "look" && level !== "act") || folder === undefined) throw new Error("Usage: ScreenGate.ts look|act <folder>")
-  const program = join(folder, "agent-desktop"), env = { ...process.env, AGENT_DESKTOP_HOME: join(folder, "state") }
+  const [level, place] = process.argv.slice(2)
+  if ((level !== "look" && level !== "act") || place === undefined) throw new Error("Usage: ScreenGate.ts look|act <folder>")
+  // An installed Relay reaches its data through a link. agent-desktop keeps what it saw in a private folder, and refuses
+  // one that lies behind a link.
+  const folder = realpathSync(place), state = join(folder, "state")
+  mkdirSync(state, { recursive: true, mode: 0o700 })
+  chmodSync(state, 0o700)
+  const program = join(folder, "agent-desktop"), env = { ...process.env, AGENT_DESKTOP_HOME: state }
   /** macOS gives these permissions to T3 Code, because T3 Code started this. Relay itself cannot ask, so it reads them here. */
   let last = 0
   const tell = () => {

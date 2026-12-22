@@ -159,6 +159,8 @@ const make = Effect.gen(function*() {
   const contact = (id: string) => Effect.map(store.get, ({ contacts }) => contacts.find((c) => c.id === id))
   const setDesk = (id: string, change: (desk: Desk | undefined) => Desk) =>
     store.modify((saved) => [undefined, { ...saved, contacts: saved.contacts.map((c) => c.id === id ? { ...c, desk: change(c.desk) } : c) }])
+  /** Which tools a new desk gets. Both numbers only go up, so their sum changes with each of them. Zero while the user never chose any. */
+  const toolset = Effect.map(store.get, ({ tools }) => tools === undefined ? 0 : tools + config.screen.gate)
   const setBusy = (id: string, step: string | undefined) =>
     Ref.update(busy, (now) => {
       const { [id]: _, ...rest } = now
@@ -200,7 +202,7 @@ const make = Effect.gen(function*() {
     if (model === undefined) return yield* new T3Error({ why: "refused", message: "Your bots need Claude or Codex. Sign in to one of them in T3 Code, then ask again." })
     const folder = join("bots", folderOf(who))
     yield* files.makeDirectory(join(config.home, folder), { recursive: true }).pipe(Effect.ignore)
-    const access = yield* t3.access, { tools = 0 } = yield* store.get
+    const access = yield* t3.access, tools = yield* toolset
     const sent = yield* t3.tool("t3_thread_launch", {
       projectId,
       title: `${who.name} (Relay)`,
@@ -237,7 +239,7 @@ const make = Effect.gen(function*() {
       const run = yield* Effect.uninterruptible(Effect.gen(function*() {
         const who = (yield* contact(from.id)) ?? from
         // A thread keeps the access and the tools it started with, so the bot moves to a new one. Work goes first.
-        const moves = who.desk !== undefined && ((who.desk.access ?? "auto") !== (yield* t3.access) || (who.desk.tools ?? 0) !== ((yield* store.get).tools ?? 0)) && (yield* Ref.get(busy))[from.id] === undefined
+        const moves = who.desk !== undefined && ((who.desk.access ?? "auto") !== (yield* t3.access) || (who.desk.tools ?? 0) !== (yield* toolset)) && (yield* Ref.get(busy))[from.id] === undefined
         if (moves) yield* retire(who)
         const runId = yield* who.desk === undefined || moves
           ? start(who, brief, text)
