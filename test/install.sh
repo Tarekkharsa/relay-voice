@@ -48,10 +48,11 @@ sed -i.old 's/^  "version": ".*"/  "version": "99.0.0"/' "$work/new/relay/packag
 tar czf "$work/new.tar.gz" -C "$work/new" relay
 mkdir "$work/site" && sed 's/^  release=v.*/  release=v99.0.0/' "$here/install.sh" > "$work/site/install.sh"
 python3 -m http.server 4890 --bind 127.0.0.1 --directory "$work/site" >"$work/site.log" 2>&1 & site=$!
+for _ in $(seq 60); do curl -fs http://127.0.0.1:4890/install.sh >/dev/null && break; sleep 1; done # Python is slow to start on a Mac
 printf 'RELAY_INSTALLER=http://127.0.0.1:4890/install.sh\nRELAY_SOURCE=file://%s\n' "$work/new.tar.gz" > ~/.relay/settings.env
 $relay start
 for _ in $(seq 20); do offered && break; sleep 1; done
-offered
+offered || { curl -s http://localhost:4820/api/state; cat "$work/site.log"; $relay log; exit 1; }
 test "$(version)" != 99.0.0
 curl -fs -X POST -H "x-relay: 1" http://localhost:4820/api/update >/dev/null
 for _ in $(seq 90); do [ "$(version 2>/dev/null)" = 99.0.0 ] && break; sleep 1; done

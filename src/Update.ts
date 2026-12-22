@@ -30,11 +30,15 @@ export const layer = Layer.effect(Update, Effect.gen(function*() {
 
   const look = Effect.gen(function*() {
     if ((yield* Ref.get(newer))?.state === "installing") return
-    const text = yield* http.get(config.installer).pipe(Effect.flatMap((response) => response.status === 200 ? response.text : Effect.succeed("")), Effect.timeout("20 seconds"))
+    const response = yield* http.get(config.installer).pipe(Effect.timeout("20 seconds"))
+    if (response.status !== 200) return yield* new UpdateError({ message: "The newest version could not be read." })
+    const text = yield* response.text
     const version = newerIn(text, config.version)
     if (version !== undefined) yield* Ref.set(newer, { version, state: "ready" as const })
   })
-  if (config.updates) yield* look.pipe(Effect.ignore, Effect.andThen(Effect.sleep("4 hours")), Effect.forever, Effect.forkScoped)
+  // A computer that just started may not be online yet.
+  const wait = look.pipe(Effect.match({ onFailure: () => "5 minutes" as const, onSuccess: () => "4 hours" as const }))
+  if (config.updates) yield* wait.pipe(Effect.flatMap((time) => Effect.sleep(time)), Effect.forever, Effect.forkScoped)
 
   return Update.of({
     newer: Ref.get(newer),
